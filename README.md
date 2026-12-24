@@ -8,7 +8,7 @@ An open-source voice agent for Android. It listens, reads the screen, taps throu
 
 ## Speak your language
 
-No need to speak English, or to mix it out of your Hindi.
+No need to switch to English. Talk the way you normally do, Hinglish included.
 
 - **Command your phone** with the agent: just say what you want done.
 - **Dictate anywhere** with Mutter: talk in Hindi, Bengali, Tamil, Hinglish or another Indian language and get clean English text.
