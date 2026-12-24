@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mutter Agent</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { font-family: -apple-system, "SF Pro Text", "Segoe UI", Roboto, sans-serif; background: #0b0b0f; color: #ececf1;
+         min-height: 100vh; display: flex; gap: 56px; align-items: center; justify-content: center; padding: 32px; }
+  /* phone: 390x844 logical points, scaled down to fit */
+  .phone { width: 312px; height: 675px; border-radius: 52px; padding: 11px; background: #1c1c1f;
+           box-shadow: 0 0 0 2px #3a3a40, 0 30px 80px rgba(0,0,0,.6); flex: none; }
+  .screen { position: relative; width: 390px; height: 844px; transform: scale(.7436); transform-origin: 0 0;
+            border-radius: 54px; overflow: hidden; background: #111; transition: background .3s; }
+  .island { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); min-width: 126px; height: 37px; padding: 0 18px;
+            border-radius: 20px; background: #000; z-index: 20; display: flex; align-items: center; justify-content: center; gap: 8px;
+            font-size: 14px; font-weight: 600; color: #fff; transition: min-width .35s, background .3s; white-space: nowrap; }
+  .island.on { min-width: 250px; }
+  .island.risk { background: #3a1010; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #7c7cff; animation: pulse 1s infinite; display: none; }
+  .island.on .dot { display: block; }
+  @keyframes pulse { 50% { opacity: .3; } }
+  .el { position: absolute; display: flex; align-items: center; justify-content: center; text-align: center; }
+  .icon { flex-direction: column; gap: 6px; font-size: 13px; color: #fff; }
+  .icon b { width: 64px; height: 64px; border-radius: 15px; display: flex; align-items: center; justify-content: center; font-size: 34px; }
+  .key { border-radius: 50%; width: 76px !important; height: 76px !important; font-size: 32px; background: #333; color: #fff; }
+  .key.op { background: #ff9f0a; } .key.fn { background: #a5a5a5; color: #000; } .key.zero { width: 166px !important; border-radius: 38px; justify-content: flex-start; padding-left: 28px; }
+  .result { justify-content: flex-end; font-size: 76px; font-weight: 300; color: #fff; padding-right: 10px; }
+  .title { justify-content: flex-start; font-size: 34px; font-weight: 700; color: #000; }
+  .cell { justify-content: flex-start; gap: 14px; padding: 0 20px; border-bottom: 1px solid #e5e5ea; color: #000; font-size: 17px; font-weight: 600; }
+  .cell i { width: 44px; height: 44px; border-radius: 50%; background: linear-gradient(#a3a8b8,#858a99); color: #fff; font-style: normal;
+            display: flex; align-items: center; justify-content: center; }
+  .back { color: #0a84ff; font-size: 17px; justify-content: flex-start; }
+  .name { color: #000; font-weight: 600; font-size: 17px; }
+  .field { border: 1px solid #c7c7cc; border-radius: 22px; justify-content: flex-start; padding: 0 16px; color: #8e8e93; font-size: 17px; background: #fff; }
+  .field.typed { color: #000; } .field.focus { border-color: #0a84ff; }
+  .send { border-radius: 50%; background: #0a84ff; color: #fff; font-size: 22px; font-weight: 700; }
+  .bubbles { position: absolute; left: 20px; right: 20px; bottom: 110px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+  .bubbles span { background: #0a84ff; color: #fff; padding: 9px 14px; border-radius: 18px; font-size: 16px; max-width: 75%; animation: pop .3s; }
+  @keyframes pop { from { transform: scale(.6); opacity: 0; } }
+  .live { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .tap { position: absolute; width: 56px; height: 56px; margin: -28px 0 0 -28px; border-radius: 50%; background: rgba(124,124,255,.45);
+         border: 3px solid #7c7cff; z-index: 15; pointer-events: none; animation: tap .65s ease-out forwards; }
+  @keyframes tap { 0% { transform: scale(1.8); opacity: 0; } 40% { transform: scale(1); opacity: 1; } 100% { transform: scale(.8); opacity: 0; } }
+
+  .panel { width: 420px; display: flex; flex-direction: column; gap: 18px; }
+  h1 { font-size: 28px; letter-spacing: -.5px; } h1 span { color: #8b8bff; }
+  .sub { color: #9a9aa6; font-size: 15px; line-height: 1.5; margin-top: -10px; }
+  .ask { display: flex; gap: 8px; }
+  input { flex: 1; background: #17171d; border: 1px solid #2c2c36; border-radius: 12px; padding: 14px; color: #fff; font-size: 15px; outline: none; }
+  input:focus { border-color: #7c7cff; }
+  button { border: 0; border-radius: 12px; padding: 0 18px; font-size: 15px; font-weight: 600; cursor: pointer; background: #7c7cff; color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  button.mic { background: #23232c; font-size: 18px; padding: 0 14px; } button.mic.live { background: #c0392b; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chips button { background: #17171d; border: 1px solid #2c2c36; color: #c9c9d6; font-weight: 500; font-size: 13px; padding: 8px 12px; border-radius: 20px; }
+  .log { background: #121217; border: 1px solid #22222b; border-radius: 14px; padding: 14px; min-height: 260px; max-height: 340px; overflow: auto;
+         font: 13px/1.7 ui-monospace, "Cascadia Code", Consolas, monospace; color: #b9b9c6; }
+  .log .a { color: #fff; } .log .ok { color: #3ecf8e; } .log .bad { color: #ff6b6b; } .log .warn { color: #ffb020; }
+  .gate { display: none; background: #2a1414; border: 1px solid #6b2a2a; border-radius: 14px; padding: 14px; align-items: center; gap: 14px; }
+  .gate.on { display: flex; } .gate p { flex: 1; font-size: 14px; } .gate b { font-size: 26px; color: #ffb020; width: 24px; }
+  .gate button { background: #c0392b; padding: 10px 16px; }
+</style>
+</head>
+<body>
+  <div class="phone"><div class="screen" id="screen"></div></div>
+
+  <div class="panel">
+    <h1>Mutter <span>Agent</span></h1>
+    <p class="sub">Say what you want done. The agent reads the screen, decides, and taps through the apps itself.
+      Anything that sends, pays or deletes waits 3 seconds so you can stop it.</p>
+    <div class="ask">
+      <input id="task" placeholder="e.g. text Ravi that I'll be late" autocomplete="off">
+      <button class="mic" id="mic" title="Speak the command">🎙</button>
+      <button id="go">Run</button>
+    </div>
+    <div class="chips">
+      <button>text Ravi that I'll be late</button>
+      <button>use the calculator to multiply 12 by 12</button>
+      <button>tell Mom I reached home safely</button>
+      <button>who do I have chats with?</button>
+    </div>
+    <div class="gate" id="gate"><b id="count">3</b><p id="gateText"></p><button id="stop">Stop</button></div>
+    <div class="log" id="log">Ready.</div>
+  </div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const screenEl = $("screen"), log = $("log");
+const ICONS = { Calculator: ["🧮", "#2b2b2b"], Messages: ["💬", "#34c759"], Maps: ["🗺️", "#5ac8fa"], Settings: ["⚙️", "#8e8e93"] };
+const BG = { Home: "linear-gradient(160deg,#3b2a8f,#1b6ea8 55%,#0f3f5c)", Calculator: "#000", Messages: "#fff" };
+let island;
+
+function line(text, cls = "") { const d = document.createElement("div"); d.className = cls; d.textContent = text; log.append(d); log.scrollTop = 1e9; }
+function status(text, on = true, risk = false) { island.innerHTML = `<span class="dot"></span>${text}`; island.className = `island${on ? " on" : ""}${risk ? " risk" : ""}`; }
+
+let REAL = false, ptScale = 1;
+function render(s, sent = []) {
+  if (REAL) {
+    if (s.width) ptScale = 390 / s.width; // iPhone points -> this 390-wide screen
+    if (!screenEl.querySelector(".live")) {
+      screenEl.innerHTML = ""; screenEl.style.background = "#000";
+      const img = document.createElement("img"); img.className = "live"; screenEl.append(img);
+      island = document.createElement("div"); island.className = "island"; screenEl.append(island);
+      const next = () => { const n = new Image(); n.onload = () => { img.src = n.src; setTimeout(next, 150); }; n.onerror = () => setTimeout(next, 1000); n.src = "/shot.png?" + Date.now(); };
+      next();
+    }
+    return;
+  }
+  screenEl.innerHTML = ""; screenEl.style.background = BG[s.app] || "#111";
+  island = document.createElement("div"); island.className = "island"; screenEl.append(island);
+  const thread = s.elements.find((e) => e.kind === "StaticText" && e.label !== "Messages" && s.app === "Messages")?.label;
+  for (const e of s.elements) {
+    const d = document.createElement("div"); const f = e.frame;
+    Object.assign(d.style, { left: f.x + "px", top: f.y + "px", width: f.w + "px", height: f.h + "px" });
+    d.className = "el";
+    if (e.kind === "Icon") { const [g, c] = ICONS[e.label] || ["•", "#555"]; d.classList.add("icon"); d.innerHTML = `<b style="background:${c}">${g}</b>${e.label}`; }
+    else if (s.app === "Calculator" && e.kind === "StaticText") { d.classList.add("result"); d.textContent = e.label.replace(/^Result /, ""); }
+    else if (s.app === "Calculator") { d.classList.add("key"); if ("÷×−+=".includes(e.label)) d.classList.add("op"); if (["AC","±","%"].includes(e.label)) d.classList.add("fn"); if (e.label === "0") d.classList.add("zero"); d.textContent = e.label; }
+    else if (e.kind === "Cell") { d.classList.add("cell"); d.innerHTML = `<i>${e.label[0]}</i>${e.label}`; }
+    else if (e.label === "Messages") { d.classList.add("title"); d.textContent = "Messages"; }
+    else if (e.label === "Back") { d.classList.add("back"); d.textContent = "‹ Back"; }
+    else if (e.kind === "StaticText") { d.classList.add("name"); d.textContent = e.label; }
+    else if (e.kind === "TextField") { d.classList.add("field"); const t = e.label.replace(/^iMessage ?/, ""); if (t) d.classList.add("typed"); if (s.keyboardVisible) d.classList.add("focus"); d.textContent = t || "iMessage"; }
+    else if (e.label === "Send") { d.classList.add("send"); d.textContent = "↑"; }
+    else d.textContent = e.label;
+    screenEl.append(d);
+  }
+  if (thread) {
+    const b = document.createElement("div"); b.className = "bubbles";
+    sent.filter((m) => m.to === thread).forEach((m) => { const sp = document.createElement("span"); sp.textContent = m.text; b.append(sp); });
+    screenEl.append(b);
+  }
+}
+
+function tapAt(f) { if (!f) return; const t = document.createElement("div"); t.className = "tap"; t.style.left = (f.x + f.w / 2) * ptScale + "px"; t.style.top = (f.y + f.h / 2) * ptScale + "px"; screenEl.append(t); setTimeout(() => t.remove(), 700); }
+
+let countdown;
+function run(task) {
+  if (!task.trim()) return;
+  $("go").disabled = true; log.innerHTML = ""; line(`▶ ${task}`, "a");
+  const es = new EventSource("/run?task=" + encodeURIComponent(task));
+  let sent = [];
+  const end = () => { es.close(); $("go").disabled = false; $("gate").classList.remove("on"); clearInterval(countdown); };
+  es.addEventListener("screen", (m) => { const d = JSON.parse(m.data); sent = d.sent || sent; render(d.screen, sent); if (d.outcome && d.outcome !== "ok") line(`  ↳ ${d.outcome}`, "bad"); });
+  es.addEventListener("thinking", () => { status("Thinking…"); line("… reading the screen"); });
+  es.addEventListener("action", (m) => {
+    const a = JSON.parse(m.data); $("gate").classList.remove("on"); clearInterval(countdown);
+    line(`${a.step}${a.target ? `  (${a.target})` : ""}`, "a");
+    if (a.type === "say") status(a.text.slice(0, 34)); else status(a.target ? `Tapping ${a.target}` : a.type === "type" ? "Typing…" : a.step.slice(0, 30));
+    tapAt(a.frame);
+  });
+  es.addEventListener("countdown", (m) => {
+    const a = JSON.parse(m.data); let n = 3; $("count").textContent = n;
+    $("gateText").textContent = `About to ${a.risk}${a.target ? ` (${a.target})` : ""}. Stop it?`;
+    $("gate").classList.add("on"); status(`Sending in 3…`, true, true); line(`⚠ ${a.risk}: 3s to stop`, "warn");
+    countdown = setInterval(() => { n--; $("count").textContent = Math.max(n, 0); status(`Sending in ${Math.max(n, 0)}…`, true, true); }, 1000);
+  });
+  es.addEventListener("done", (m) => {
+    const d = JSON.parse(m.data); line(`✓ ${d.summary}`, "ok");
+    if (d.spoken?.length) d.spoken.forEach((s) => line(`🗣 ${s}`, "ok"));
+    status("Done ✓", true); setTimeout(() => status("", false), 2500); end();
+  });
+  es.addEventListener("failure", (m) => { line(`✗ ${JSON.parse(m.data).message}`, "bad"); status("Couldn't reach the model", true, true); end(); });
+  es.onerror = () => { if (es.readyState === 2) return; end(); };
+}
+
+$("go").onclick = () => run($("task").value);
+$("task").onkeydown = (e) => { if (e.key === "Enter") run($("task").value); };
+document.querySelectorAll(".chips button").forEach((b) => b.onclick = () => { $("task").value = b.textContent; run(b.textContent); });
+$("stop").onclick = () => fetch("/cancel");
+
+// Voice command through the browser's speech recognition (Chrome/Edge).
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (!SR) $("mic").style.display = "none";
+else $("mic").onclick = () => {
+  const r = new SR(); r.lang = "en-IN"; r.interimResults = true; $("mic").classList.add("live");
+  r.onresult = (e) => { $("task").value = [...e.results].map((x) => x[0].transcript).join(""); };
+  r.onend = () => { $("mic").classList.remove("live"); if ($("task").value) run($("task").value); };
+  r.start();
+};
+
+// Real iOS Simulator mode: live screen, and tasks for Apple's own apps.
+fetch("/mode").then((r) => r.json()).then((m) => {
+  if (!m.real) return;
+  REAL = true; render({});
+  document.querySelector(".sub").textContent = "This is Apple's real iOS running live. Say what you want done: the agent reads the screen, decides, and taps through iOS itself. Anything that sends, pays or deletes waits 3 seconds so you can stop it.";
+  const tasks = ["turn on Dark Mode", "what iOS version is this iPhone running?", "open Safari and search for weather in Bhubaneswar", "turn on Airplane Mode"];
+  document.querySelectorAll(".chips button").forEach((b, i) => { b.textContent = tasks[i]; });
+  $("task").placeholder = "e.g. turn on Dark Mode";
+});
+// First paint: the home screen.
+render({ app: "Home", elements: ["Calculator", "Messages", "Maps", "Settings"].map((n, i) => ({ kind: "Icon", label: n, frame: { x: 20 + i * 90, y: 100, w: 80, h: 80 } })) });
+</script>
+</body>
+</html>

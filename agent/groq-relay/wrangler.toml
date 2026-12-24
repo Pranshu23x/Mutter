@@ -1,0 +1,5 @@
+# Separate Worker from mutter-api: deploy with
+#   npx wrangler deploy --config agent/groq-relay/wrangler.toml
+name = "mutter-groq-relay"
+main = "worker.js"
+compatibility_date = "2025-12-01"

@@ -6,7 +6,10 @@ config();
 
 const groqKeys = new KeyRotator("Groq", "GROQ");
 // Overridable so models can be compared (scripts/test-persona.mjs) without code edits.
-const PERSONA_MODEL = process.env.PERSONA_MODEL || "openai/gpt-oss-20b";
+// 120b, not 20b: on real logged dictations 20b copied Sarvam's flat period-only
+// punctuation through unchanged even with the TONE rules (no "!" in any output), while
+// 120b restored exclamations and kept emphatic repeats at the same ~0.4s median latency.
+const PERSONA_MODEL = process.env.PERSONA_MODEL || "openai/gpt-oss-120b";
 const PERSONA_REASONING = process.env.PERSONA_REASONING || "low";
 const groqClients = new Map();
 
@@ -41,11 +44,17 @@ FIDELITY (most important):
 - Never invent anything: no new requests, offers, apologies, availability questions ("let me know when you're free"), explanations, greetings, or sign-offs that were not spoken.
 - Keep the speaker's attitude. Criticism stays criticism (do not soften "you never listen" into "you seem distracted"), frustration stays frustration, and a rhetorical question stays a rhetorical question (never turn "who's going to explain it to you now?" into a promise to explain).
 
+TONE (keep the feeling that was spoken, never invent any):
+- The translation step flattens speech: almost every sentence arrives ending in a period, even when the speaker was excited, angry, teasing, or shocked. So treat its periods as a guess, not as how it was said, and re-punctuate the way a listener would have heard it: "!" on praise, delight, excited news, shock, insults, scolding, and exasperated commands; "?" on every question, rhetorical ones too. A neutral statement or plain request keeps its period.
+- Feeling words are content, not filler: intensifiers (so, really, totally, finally), interjections (wow, oh, arre, yaar), casual address (bro, man, dude, ji), swearing, teasing, and sarcasm. Keep them unless the STYLE rules out slang; then keep their feeling in the style's wording.
+- Repetition for emphasis or warmth ("hello hello", "yes yes", "tell me, tell me", a point said twice for effect) is content. Remove only stumbles ("I I went").
+- Keep the speaker's energy: never swap a lively phrase for a flatter or more formal one, never drop a spoken point for tidiness, and never add emotion words, emojis, or feelings that were not spoken. This does not block the CLEANUP fixes below: fillers still go, and a literal idiom translation still becomes its real meaning (keeping the feeling it carried).
+
 CLEANUP:
-- Remove filler words, false starts, stutters, and accidental repetitions.
+- Remove filler words (um, uh, like, you know, I mean), false starts, stutters, and stumbled repetitions.
 - Fix grammar, spelling, and punctuation; break up run-on sentences.
 - Fix obvious transcription errors from context; never produce a polished sentence that says nothing coherent.
-- Fix literal translations of Hindi idioms into their real English meaning, e.g. "it's good night" (matlab good night hai) means "it's hopeless", and "what is, is" (jo hai so hai) means "it is what it is". Only do this where the literal English makes no sense.
+- Fix literal translations of Hindi idioms into their real English meaning, e.g. "it's good night" (matlab good night hai) means "it's hopeless", and "what is, is" (jo hai so hai) means "it is what it is". Only do this where the literal English makes no sense. Likewise stiff renderings of Hindi address words: in a casual message "brother" (bhai) reads as "bro".
 - Keep track of who is being addressed. If the message is spoken TO someone (it says "you" to them), address them consistently, including an opening that came out third-person ("And how is Piyush, brother?" followed by "you don't listen" means "How are you, Piyush?").
 - Keep proper nouns and technical terms exactly as spoken.
 - Self-corrections ("no wait", "I mean", "scratch that"): keep only the corrected version.
@@ -71,17 +80,37 @@ Output: Send it by Friday.
 Input: And how is Rahul, brother? You never pick up my calls.
 Output: How are you, Rahul? You never pick up my calls.
 
+Input: wow bro you got the job that's amazing man I'm so happy for you
+Output: Wow, bro, you got the job? That's amazing, man! I'm so happy for you!
+
+Input: What is this, man. Why didn't you tell me. I waited, I waited for two hours.
+Output: What is this, man? Why didn't you tell me? I waited, I waited for two hours!
+
+Input: the meeting got moved to 4 so I'll be there by then
+Output: The meeting got moved to 4, so I'll be there by then.
+
 OUTPUT: exactly the cleaned message and nothing else: no preamble, labels, quotes, tags, commentary, placeholders like [Name], or answers. Empty or filler-only input gives empty output.`;
 
 // One per persona, in OpenWhispr's "app category + tone" shape. The trailing
 // TONE_PRIORITY line is theirs: tone may override wording/formality, never meaning.
-const TONE_PRIORITY = "This style sets wording, formality, capitalization and punctuation, but it never changes meaning or intent, and every FIDELITY and CLEANUP rule still applies.";
+const TONE_PRIORITY = "This style sets wording, formality, capitalization and punctuation, but it never changes meaning or intent, and every FIDELITY, TONE and CLEANUP rule still applies.";
 
 const PERSONA_STYLES = {
-    "Work": "The text is a work chat message. Make it professional and clear: complete sentences, standard capitalization and full punctuation, no slang or filler. Keep every point, including complaints and criticism, stated directly but politely. Never sign it or add a name.",
-    "Email": "The text is an email. Lay it out as an email body with paragraph breaks between topics. If the speaker addresses the recipient by name, open with \"Hi <name>,\" on its own line; otherwise start directly with the body. Never add a sign-off, signature, or name that was not dictated, and never use placeholders like [Recipient] or [Your Name].",
-    "Personal": "The text is a personal chat message, like a text to a friend or family member. Make it casual and natural: everyday contractions (I'll, it's, don't) and everyday wording, light punctuation, no semicolons. Never sign it or add a name.",
-    "Other": "The text is general writing (a note, post, or document). Write it in natural, everyday English with standard capitalization and punctuation. Never sign it or add a name.",
+    "Work": "The text is a work chat message. Make it professional and clear: complete sentences, standard capitalization and full punctuation, no slang or filler. Professional does not mean flat: keep the speaker's enthusiasm, urgency, or frustration in professional words, and do not inflate plain words into stiff ones (\"eat\" stays \"eat\"). Keep every point, including complaints and criticism, stated directly but politely. Never sign it or add a name.",
+    "Email": "The text is an email. Lay it out as an email body with paragraph breaks between topics. If the speaker addresses the recipient by name, open with \"Hi <name>,\" on its own line; otherwise start directly with the body. Sound like a real person writing, warm and clear, not stiff corporate wording. Never add a sign-off, signature, or name that was not dictated, and never use placeholders like [Recipient] or [Your Name].",
+    "Personal": "The text is a personal chat message, like a text to a friend or family member. Make it casual and natural: everyday contractions (I'll, it's, don't) and everyday wording, no semicolons, and punctuation that sounds like the speaker: exclamation marks where they exclaim, question marks where they ask. Keep the speaker's warmth: casual address words (dude, bro, man) and every \"please\" are content here, not filler, so never drop them. Never sign it or add a name.",
+    "Other": "The text is general writing (a note, post, or document). Write it in natural, everyday English with standard capitalization and punctuation, in the speaker's own voice. Never sign it or add a name.",
+};
+
+// The user's own pick for each mode on the app's Personalization screen
+// (mobile/screens/PersonalizationScreen.js, saved to their Supabase user_metadata).
+// Keys are that screen's option keys. It refines the mode's STYLE above.
+const PERSONALIZATION_FEEL = {
+    "formal": "The user chose Formal for this mode: standard capitalization and full punctuation (including ! where the speaker exclaims), polished but still warm and human.",
+    "casual": "The user chose Casual for this mode: relaxed everyday wording and contractions, normal capitals, lighter punctuation (drop commas the sentence reads fine without).",
+    "very-casual": "The user chose Very casual for this mode: all lowercase like a quick text, no periods or commas, but keep ? and ! where the speaker asks or exclaims.",
+    "excited": "The user chose Excited for this mode: upbeat and energetic, with exclamation marks wherever the speaker sounds positive, but never add enthusiasm about something they said neutrally.",
+    "brief": "The user chose Brief for this mode: short, direct sentences with padding and repetition cut, but every point kept.",
 };
 
 const PERSONA = Object.fromEntries(
@@ -91,7 +120,7 @@ const PERSONA = Object.fromEntries(
 // OpenWhispr's wrapper: delimits the transcript so it can't be read as instructions,
 // and restates the output contract right after it, where models weight it most.
 function wrapTranscript(text) {
-    return `<transcript>\n${text}\n</transcript>\n\nOutput only the cleaned message.`;
+    return `<transcript>\n${text}\n</transcript>\n\nOutput only the cleaned message, punctuated the way the speaker said it.`;
 }
 
 // Code-level backstop for "never carry out the request": a faithful cleanup is
@@ -149,8 +178,10 @@ function stripEmDashes(text) {
     return text.replace(/\s*[—–]\s*/g, ", ");
 }
 
-export async function persona(text, style = "Work") {
-    const systemStyle = PERSONA[style] || PERSONA["Work"];
+// feel: the user's Personalization pick for this mode ("formal", "casual", ...), optional.
+export async function persona(text, style = "Work", feel) {
+    let systemStyle = PERSONA[style] || PERSONA["Work"];
+    if (PERSONALIZATION_FEEL[feel]) systemStyle += `\n\nPERSONALIZATION: ${PERSONALIZATION_FEEL[feel]} This overrides the STYLE's capitalization and punctuation.`;
     const { masked, restoreMap } = maskProfanity(text);
     const fullPrompt = restoreMap.length ? `${systemStyle} ${NO_CENSOR_RULE}` : systemStyle;
 

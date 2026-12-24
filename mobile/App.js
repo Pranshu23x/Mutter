@@ -37,6 +37,7 @@ import SettingsRoute from "./screens/SettingsScreen";
 import AccountRoute from "./screens/AccountScreen";
 import ProfileRoute from "./screens/ProfileScreen";
 import PersonalizationRoute from "./screens/PersonalizationScreen";
+import AgentRoute from "./screens/AgentScreen";
 import AuthScreen from "./screens/AuthScreen";
 import PermissionOnboardingScreen from "./screens/PermissionOnboardingScreen";
 import { AuthProvider, useAuth } from "./auth/AuthContext";
@@ -330,9 +331,9 @@ function AppShell() {
   }, [token]);
 
   useEffect(() => {
-    if (!token) return;
-    bubble.configureVoiceSession(API_BASE_URL, token, voicePersona).catch(() => {});
-  }, [bubble.configureVoiceSession, token, voicePersona]);
+    if (loading) return;
+    bubble.configureVoiceSession(API_BASE_URL, token ?? "", voicePersona).catch(() => {});
+  }, [bubble.configureVoiceSession, loading, token, voicePersona]);
 
   const profileLetter = (email || "M").trim().charAt(0).toUpperCase() || "M";
   // The Home banner reopens the same step-by-step flow (at the first permission still
@@ -579,6 +580,12 @@ function AppShell() {
       navigationRef.navigate(SCREENS.SETTINGS);
     }
   };
+  const goToAgent = () => {
+    closeDrawer();
+    if (navigationRef.isReady()) {
+      navigationRef.navigate(SCREENS.AGENT);
+    }
+  };
   const goToAccount = () => {
     closeDrawer();
     if (navigationRef.isReady()) {
@@ -624,6 +631,7 @@ function AppShell() {
                     onBack={() => props.navigation.goBack()}
                     onOpenSettings={goToSettings}
                     onOpenAccount={goToAccount}
+                    onOpenAgent={goToAgent}
                     email={email}
                     planLabel={planLabel}
                     onUpgrade={startCheckout}
@@ -644,6 +652,9 @@ function AppShell() {
                   <AccountRoute onBack={() => props.navigation.goBack()} />
                 )}
               </RootStack.Screen>
+              <RootStack.Screen name={SCREENS.AGENT}>
+                {(props) => <AgentRoute onBack={() => props.navigation.goBack()} />}
+              </RootStack.Screen>
               <RootStack.Screen
                 name={SCREENS.PERSONALIZATION}
                 options={{ animation: "fade" }}
@@ -661,6 +672,7 @@ function AppShell() {
           onClose={closeDrawer}
           onOpenSettings={goToSettings}
           onOpenAccount={goToAccount}
+          onOpenAgent={goToAgent}
           email={email}
           planLabel={planLabel}
           onSignOut={handleSignOut}
@@ -778,6 +790,7 @@ function GlobalDrawer({
   onClose,
   onOpenSettings,
   onOpenAccount,
+  onOpenAgent,
   email,
   planLabel,
   onSignOut,
@@ -847,6 +860,7 @@ function GlobalDrawer({
 
             <View style={styles.drawerDivider} />
 
+            <DrawerMenuItem icon="bubble" label="Agent" onPress={() => { onClose(); onOpenAgent(); }} />
             <DrawerMenuItem icon="settings" label="Settings" onPress={handleSettingsPress} />
             <DrawerMenuItem icon="account" label="Account" onPress={handleAccountPress} />
 

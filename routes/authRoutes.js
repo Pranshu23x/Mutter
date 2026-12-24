@@ -1,6 +1,6 @@
 import { Router } from "express";
 import supabase, { createSessionClient } from "../db/supabase.js";
-import { authenticate } from "../middleware/auth.js";
+import { authenticate, deviceToken } from "../middleware/auth.js";
 import razorpay from "../config/razorpay.js";
 const router= Router();
 
@@ -13,6 +13,9 @@ async function removeUserAudio(userId) {
         if (removeError) throw removeError;
     }
 }
+
+// The bubble's own dictation key (see middleware/auth.js).
+router.post("/device-token", authenticate, (req, res) => res.json({ token: deviceToken(req.user.id) }));
 
 //sign up route::::
 

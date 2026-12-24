@@ -5,7 +5,7 @@ import * as FileSystem from "expo-file-system/legacy";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import FloatingBubble from "@increase21/rn-floating-bubble";
 
-const BUBBLE_SIZE_DP = 44;
+const BUBBLE_SIZE_DP = 52;
 // Default landing spot for the bubble: docked to the right edge near the top of the
 // screen (clear of the keyboard, which covers the bottom when a text field is focused).
 // The native side snaps it flush to the edge.
@@ -213,7 +213,7 @@ export function useFloatingBubbleController() {
   }, []);
 
   const configureVoiceSession = useCallback(async (baseUrl, token, persona = "Work") => {
-    if (Platform.OS !== "android" || !baseUrl || !token) {
+    if (Platform.OS !== "android" || !baseUrl) {
       return false;
     }
     await FloatingBubble.configureVoiceSession(baseUrl, token, persona);

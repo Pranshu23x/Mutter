@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { supabase } from "../lib/supabaseClient";
 import { useState } from "react";
 import { StatusBar } from "expo-status-bar";
 import { FontAwesome6 } from "@expo/vector-icons";
@@ -132,6 +133,8 @@ export default function PersonalizationScreen({ onClose }) {
       setSaving(true);
       try {
         await AsyncStorage.setItem(PERSONALIZATION_KEY, JSON.stringify(selected));
+        // Also save it on the account so the server can apply it to every dictation.
+        await supabase.auth.updateUser({ data: { personalization: selected } }).catch(() => {});
       } finally {
         setSaving(false);
         onClose();

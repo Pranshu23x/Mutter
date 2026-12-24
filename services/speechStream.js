@@ -35,7 +35,7 @@ function send(ws, payload) {
 // Background persistence (translation row + audio upload) — mirrors the
 // fire-and-forget pattern in services/speech.js. Never blocks the WS reply.
 function persistInBackground({ userId, transcript, parsedOutput, personaChoice, pcmChunks }) {
-    supabase.from("translations").insert({
+    return supabase.from("translations").insert({
         user_id: userId,
         original_text: transcript,
         translated_text: parsedOutput,
@@ -62,6 +62,10 @@ function persistInBackground({ userId, transcript, parsedOutput, personaChoice, 
     .catch((err) => console.error("Background translation save failed:", err.message));
 }
 
+const wordCount = (text) => text.trim().split(/\s+/).filter((w) => w.length > 0).length;
+// The user's Personalization pick for this mode, saved on their account (user_metadata) by the app.
+const feelOf = (user, personaChoice) => user?.user_metadata?.personalization?.[personaChoice.toLowerCase()];
+
 export async function handleStreamConnection(ws, req) {
     const tConnect = Date.now();
     const pcmChunks = [];
@@ -70,6 +74,7 @@ export async function handleStreamConnection(ws, req) {
     let user = null;
     let personaChoice = "Work";
     let usage = 0;
+    let early = null; // { text, output }: the rewrite started on the transcript so far
 
     // The real client (native Android) starts streaming mic audio the instant
     // the socket opens, with no handshake wait — it won't know when our async
@@ -104,12 +109,14 @@ export async function handleStreamConnection(ws, req) {
                 const tStop = Date.now();
                 const { transcript } = await session.stop();
                 const tTranscript = Date.now();
-                const wordsSpoken = transcript.trim().split(/\s+/).filter(w => w.length > 0).length;
-                const parsedOutput = wordsSpoken < 3 ? transcript : await persona(transcript, personaChoice);
+                const wordsSpoken = wordCount(transcript);
+                const reused = early?.text === transcript.trim() ? await early.output : null;
+                const parsedOutput = reused ?? (wordsSpoken < 3 ? transcript : await persona(transcript, personaChoice, feelOf(user, personaChoice)));
                 const tPersona = Date.now();
                 const timings = {
                     sttMs: tTranscript - tStop,
                     personaMs: tPersona - tTranscript,
+                    earlyRewrite: reused != null,
                     totalMs: tPersona - tStop,
                 };
 
@@ -134,10 +141,11 @@ export async function handleStreamConnection(ws, req) {
                 } catch (usageErr) {
                     console.error("Usage update failed:", usageErr.message);
                 }
-                console.log(`[stream] stop->result ${timings.totalMs}ms (stt ${timings.sttMs}, persona ${timings.personaMs}); usage write after send ${Date.now() - tUsage}ms`);
+                console.log(`[stream] stop->result ${timings.totalMs}ms (stt ${timings.sttMs}, persona ${timings.personaMs}${timings.earlyRewrite ? " early" : ""}); usage write after send ${Date.now() - tUsage}ms`);
                 ws.close(1000, "done");
 
-                persistInBackground({ userId: user.id, transcript, parsedOutput, personaChoice, pcmChunks });
+                // waitUntil exists only on Workers: keeps the isolate alive until the save finishes
+                ws.waitUntil?.(persistInBackground({ userId: user.id, transcript, parsedOutput, personaChoice, pcmChunks }));
             } catch (err) {
                 send(ws, { type: "error", message: err.message || "Translation failed" });
                 ws.close(1011, "translation failed");
@@ -190,7 +198,7 @@ export async function handleStreamConnection(ws, req) {
     const stages = {};
     let tStage = Date.now();
     try {
-        user = await authenticateToken(authHeader.split(" ")[1]);
+        user = await authenticateToken(authHeader.split(" ")[1], { allowDevice: true });
         stages.authMs = Date.now() - tStage;
     } catch (err) {
         ws.close(4401, err.message || "Unauthorized");
@@ -210,7 +218,13 @@ export async function handleStreamConnection(ws, req) {
         stages.usageMs = Date.now() - tStage;
         return value;
     });
-    const sessionPromise = createStreamingSession({ apiKey: sarvamKeys.currentKey() }).then((value) => {
+    // The rewrite starts while the user is still talking, on the transcript so far. When they pause before
+    // tapping finish (the usual case) nothing new arrives, so the finished rewrite is used straight away.
+    const onTranscript = (text) => {
+        if (stopped || wordCount(text) < 3) return;
+        early = { text, output: persona(text, personaChoice, feelOf(user, personaChoice)).catch(() => null) };
+    };
+    const sessionPromise = createStreamingSession({ apiKey: sarvamKeys.currentKey(), onTranscript }).then((value) => {
         stages.sarvamMs = Date.now() - tStage;
         return value;
     });

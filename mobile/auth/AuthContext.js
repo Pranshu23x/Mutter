@@ -1,3 +1,4 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { API_BASE_URL } from "../api.config";
 import { isSupabaseConfigured, supabase } from "../lib/supabaseClient";
@@ -25,8 +26,9 @@ async function post(path, body) {
 // Remove bypassLoginForTesting and its usage in AuthScreen.js once no longer needed.
 export function AuthProvider({ children }) {
   const [session, setSession] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [devBypass, setDevBypass] = useState(false);
+  const [loading, setLoading] = useState(process.env.EXPO_PUBLIC_DEV_BYPASS !== "1"); // bypass: no session to wait for
+  // Local test builds only: bundled with EXPO_PUBLIC_DEV_BYPASS=1, the app starts signed in. Unset everywhere else.
+  const [devBypass, setDevBypass] = useState(process.env.EXPO_PUBLIC_DEV_BYPASS === "1");
 
   useEffect(() => {
     if (!isSupabaseConfigured) {
@@ -36,17 +38,24 @@ export function AuthProvider({ children }) {
 
     let mounted = true;
 
-    supabase.auth.getSession().then(({ data }) => {
+    supabase.auth.getSession().then(async ({ data, error }) => {
+      let next = data.session;
+      // The renewal failed for want of a network, not because the login is gone: stay signed in
+      // with the stored session; auto-refresh renews it once the network is back.
+      if (!next && error?.name === "AuthRetryableFetchError") {
+        const stored = await AsyncStorage.getItem(supabase.auth.storageKey).catch(() => null);
+        next = stored ? JSON.parse(stored) : null;
+      }
       if (mounted) {
-        setSession(data.session);
+        setSession(next);
         setLoading(false);
       }
     });
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      if (mounted) {
+    } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      if (mounted && event !== "INITIAL_SESSION") { // getSession above handles the first one
         setSession(nextSession);
       }
     });

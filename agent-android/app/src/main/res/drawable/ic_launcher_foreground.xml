@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Mutter Agent icon: the agent's navy arrow (the same glyph as its on-screen cursor) with two voice waves
+     coming off it: your voice drives the phone. Drawn inside the 66dp safe zone of the 108dp canvas. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <group android:translateX="-3" android:translateY="4" android:pivotX="54" android:pivotY="54" android:scaleX="0.92" android:scaleY="0.92">
+    <!-- soft shadow -->
+    <path android:fillColor="#33000A2E"
+        android:pathData="M36.5,37.5 L69.5,50 L54,54.5 L49.5,70 Z"
+        android:strokeColor="#33000A2E" android:strokeWidth="7" android:strokeLineJoin="round" />
+    <!-- white edge -->
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M35,35 L68,47.5 L52.5,52 L48,67.5 Z"
+        android:strokeColor="#FFFFFFFF" android:strokeWidth="9" android:strokeLineJoin="round" />
+    <!-- navy arrow -->
+    <path android:pathData="M35,35 L68,47.5 L52.5,52 L48,67.5 Z"
+        android:strokeWidth="4" android:strokeLineJoin="round">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="35" android:startY="35" android:endX="62" android:endY="62">
+                <item android:offset="0" android:color="#FF0B1640" />
+                <item android:offset="1" android:color="#FF0E5A6B" />
+            </gradient>
+        </aapt:attr>
+        <aapt:attr name="android:strokeColor">
+            <gradient android:type="linear" android:startX="35" android:startY="35" android:endX="62" android:endY="62">
+                <item android:offset="0" android:color="#FF0B1640" />
+                <item android:offset="1" android:color="#FF0E5A6B" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- voice waves, up and to the right of the arrow -->
+    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="4.2" android:strokeLineCap="round"
+        android:pathData="M66,33 A9,9 0 0,1 75,42" />
+    <path android:fillColor="#00000000" android:strokeColor="#CCFFFFFF" android:strokeWidth="4.2" android:strokeLineCap="round"
+        android:pathData="M67,23.5 A18.5,18.5 0 0,1 84.5,41" />
+    </group>
+</vector>

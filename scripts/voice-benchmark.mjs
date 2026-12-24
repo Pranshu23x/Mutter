@@ -24,6 +24,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MODE = process.argv[2] || "all";
 const LATENCY_RUNS = Number(process.argv[3] || 3);
 const PORT = Number(process.env.BENCH_PORT || 3998);
+// BENCH_URL targets an already-running backend (wrangler dev, the deployed Worker) instead of spawning server.js
+const BASE = process.env.BENCH_URL || `http://localhost:${PORT}`;
 const PASSWORD = `Bench-${crypto.randomBytes(8).toString("hex")}`;
 const admin = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SECRET_KEY, {
     auth: { persistSession: false, autoRefreshToken: false },
@@ -52,18 +54,27 @@ const SENTENCES = [
     ["Punjabi", "pa-IN", "ਕੱਲ੍ਹ ਸਵੇਰੇ ਦਸ ਵਜੇ ਰਵੀ ਨੂੰ ਰਿਪੋਰਟ ਭੇਜ ਦੇਣਾ ਅਤੇ ਮੀਟਿੰਗ ਤੋਂ ਬਾਅਦ ਮੈਨੂੰ ਫ਼ੋਨ ਕਰਨਾ।"],
     ["Odia", "od-IN", "କାଲି ସକାଳ ଦଶଟାରେ ରବିଙ୍କୁ ରିପୋର୍ଟ ପଠାଇଦିଅ ଏବଂ ମିଟିଂ ପରେ ମୋତେ ଫୋନ କର।"],
     ["English (Indian)", "en-IN", "Tomorrow at ten in the morning, send the report to Ravi, and call me after the meeting."],
+    // Code-mixed speech, each dictated in a different persona so tone is covered too.
+    ["Hinglish casual", "hi-IN", "Yaar कल सुबह 10 बजे Ravi को वो report भेज देना, और please meeting के बाद मुझे call कर लेना, भूलना मत!", "Personal"],
+    ["Marathi + English", "mr-IN", "उद्या morning दहा वाजता Ravi ला report send कर, आणि meeting झाल्यावर मला call कर.", "Personal"],
+    ["Hindi + Marathi", "hi-IN", "कल सकाळी दहा वाजता Ravi को report पाठव, और meeting के बाद मला फोन करना.", "Other"],
+    ["Tamil + English", "ta-IN", "நாளைக்கு morning ten o'clock Ravi-க்கு report send பண்ணிடு, meeting முடிஞ்சதும் எனக்கு call பண்ணு.", "Work"],
+    ["Bengali + English", "bn-IN", "কাল morning দশটায় Ravi কে report টা send করে দিও, meeting এর পরে আমাকে call করো।", "Email"],
+    ["Telugu + English", "te-IN", "రేపు morning ten కి Ravi కి report send చెయ్యి, meeting అయ్యాక నాకు call చెయ్యి.", "Personal"],
+    ["Kannada + English", "kn-IN", "ನಾಳೆ morning ten ಗೆ Ravi ಗೆ report send ಮಾಡು, meeting ಆದ್ಮೇಲೆ ನನಗೆ call ಮಾಡು.", "Work"],
 ];
 
 // ---------------------------------------------------------------------------
 let serverProc = null;
 const serverLines = [];
 async function startServer() {
+    if (process.env.BENCH_URL) return;
     serverProc = spawn(process.execPath, ["server.js"], { cwd: ROOT, env: { ...process.env, PORT: String(PORT) }, stdio: ["ignore", "pipe", "pipe"] });
     const onData = (d) => serverLines.push(...d.toString().split(/\r?\n/).filter(Boolean));
     serverProc.stdout.on("data", onData);
     serverProc.stderr.on("data", onData);
     for (let i = 0; i < 80; i++) {
-        try { if ((await fetch(`http://localhost:${PORT}/healthz`)).ok) return; } catch { /* booting */ }
+        try { if ((await fetch(`${BASE}/healthz`)).ok) return; } catch { /* booting */ }
         await new Promise((r) => setTimeout(r, 250));
     }
     throw new Error(`server did not start:\n${serverLines.join("\n")}`);
@@ -84,7 +95,7 @@ function readWavPcm(buf) {
  *  measures stop -> result on the client clock. */
 function dictate(token, pcm, persona = "Other") {
     return new Promise((resolve) => {
-        const ws = new WebSocket(`ws://localhost:${PORT}/api/speech-stream?persona=${persona}`, { headers: { Authorization: `Bearer ${token}` } });
+        const ws = new WebSocket(`${BASE.replace(/^http/, "ws")}/api/speech-stream?persona=${persona}`, { headers: { Authorization: `Bearer ${token}` } });
         let tStop = 0;
         const timer = setTimeout(() => { ws.terminate(); resolve({ error: "timeout" }); }, 90_000);
         ws.on("message", (data) => {
@@ -154,7 +165,7 @@ async function languages(token) {
     console.log(`  Reference meaning: "Tomorrow at 10 a.m., send the report to Ravi, and call me after the meeting."`);
     const tts = new SarvamAIClient({ apiSubscriptionKey: process.env.SARVAM_API_KEY });
     let fullMarks = 0;
-    for (const [name, code, text] of SENTENCES) {
+    for (const [name, code, text, persona = "Other"] of SENTENCES) {
         let pcm;
         try {
             const res = await tts.textToSpeech.convert({ text, target_language_code: code, model: "bulbul:v3", speech_sample_rate: 16000 });
@@ -163,11 +174,11 @@ async function languages(token) {
             console.log(`\n  ${name}: TTS failed (${err.message}), skipped`);
             continue;
         }
-        const r = await dictate(token, pcm);
+        const r = await dictate(token, pcm, persona);
         if (r.error || r.type === "error") { console.log(`\n  ${name}: FAILED ${r.error || r.message}`); continue; }
         const missing = KEY_FACTS.filter(([, re]) => !re.test(r.parsedOutput)).map(([fact]) => fact);
         if (!missing.length) fullMarks++;
-        console.log(`\n  ${name} (${(pcm.length / 32000).toFixed(1)}s, finish -> text ${r.clientMs} ms): ${missing.length ? `MISSING ${missing.join(", ")}` : "all key facts kept"}`);
+        console.log(`\n  ${name} [${persona}] (${(pcm.length / 32000).toFixed(1)}s, finish -> text ${r.clientMs} ms): ${missing.length ? `MISSING ${missing.join(", ")}` : "all key facts kept"}`);
         console.log(`    Sarvam: ${r.transcript}`);
         console.log(`    Output: ${r.parsedOutput}`);
     }

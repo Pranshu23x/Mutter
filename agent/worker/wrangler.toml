@@ -1,0 +1,27 @@
+# Separate Worker from mutter-api (production stays untouched): deploy with
+#   npx wrangler deploy --config agent/worker/wrangler.toml
+name = "mutter-agent"
+main = "index.js"
+compatibility_date = "2025-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+AGENT_MODEL = "openai/gpt-oss-120b"
+# Bump with each new mutter-agent.apk: phones on an older versionCode offer a one-tap update.
+AGENT_APP_VERSION = "26"
+# Stardive's AgentLoopConfig defaults.
+AGENT_MAX_MODEL_CALLS = "20"
+AGENT_MAX_ACTIONS = "40"
+# Beta cap per IP address (see overDailyCap in index.js).
+AGENT_TASKS_PER_IP_PER_DAY = "40"
+
+# Every step is logged here, to see what the agent was asked, saw and did:
+#   npx wrangler d1 execute mutter-agent-logs --remote --command "SELECT ... FROM steps ..."
+[[d1_databases]]
+binding = "LOGS"
+database_name = "mutter-agent-logs"
+database_id = "1eac4f6c-4a2c-406b-bfd5-ec88561b961b"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"

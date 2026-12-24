@@ -1,0 +1,22 @@
+name = "mutter-api"
+main = "worker.js"
+compatibility_date = "2025-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+# public/ (test pages) served by Cloudflare instead of express.static
+[assets]
+directory = "./public"
+
+[observability]
+enabled = true
+
+# Secrets come from `wrangler secret bulk` (same keys as the local .env), never this file.
+
+[vars]
+# Beta cap: new accounts per IP address per day (see cappedSignup in worker.js).
+SIGNUPS_PER_IP_PER_DAY = "3"
+
+[[d1_databases]]
+binding = "BETA_DB"
+database_name = "mutter-beta"
+database_id = "acbc07da-258d-444e-b78a-79e53a3c137b"

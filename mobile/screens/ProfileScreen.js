@@ -16,6 +16,7 @@ export default function ProfileScreen({
   onBack,
   onOpenSettings,
   onOpenAccount,
+  onOpenAgent,
   email,
   planLabel,
   onUpgrade,
@@ -70,6 +71,8 @@ export default function ProfileScreen({
           <SettingsRow title="Settings" showChevron onPress={onOpenSettings} />
           <View style={styles.settingsDivider} />
           <SettingsRow title="Account" showChevron onPress={onOpenAccount} />
+          <View style={styles.settingsDivider} />
+          <SettingsRow title="Agent" subtitle="Tasks, schedules, hold-to-talk" showChevron onPress={onOpenAgent} />
         </View>
 
         {usageLoaded ? (

@@ -11,6 +11,7 @@ import {
 import DictationPanel from "../components/DictationPanel";
 import UsagePill from "../components/UsagePill";
 import PaywallModal from "../components/PaywallModal";
+import PendingRecordings from "../components/PendingRecordings";
 
 export default function HomeScreen({
   onOpenProfile,
@@ -114,6 +115,7 @@ export default function HomeScreen({
             )}
           </View>
           <UsagePill onLimitReached={() => setPaywallVisible(true)} />
+          <PendingRecordings />
 
           {permissionsReady && (
             <View

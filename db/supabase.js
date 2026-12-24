@@ -6,7 +6,7 @@ const supabase = createClient(
     process.env.SUPABASE_SECRET_KEY,
     {
         realtime: {
-            transport: ws
+            transport: globalThis.WebSocket ?? ws // Workers/Node 22 have a native one
         }
     }
 )

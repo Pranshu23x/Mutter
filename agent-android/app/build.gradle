@@ -1,0 +1,43 @@
+apply plugin: "com.android.application"
+apply plugin: "org.jetbrains.kotlin.android"
+
+android {
+    namespace "com.rewine.mutter.agent"
+    compileSdk 36
+
+    defaultConfig {
+        applicationId "com.rewine.mutter.agent"
+        minSdk 30 // ACTION_IME_ENTER and reliable gestures; covers ~90% of active Android phones
+        targetSdk 36
+        versionCode 26 // bump with each release and set AGENT_APP_VERSION in agent/worker/wrangler.toml to match
+        versionName "0.26.0"
+    }
+
+    // The bridge needs both apps signed with one key. Test builds share React Native's public debug key
+    // (mobile/credentials, also used by Mutter's EAS "preview" build); for release, sign both with the Play key.
+    def mutterKeystore = file("../../mobile/credentials/mutter-test.keystore")
+    signingConfigs {
+        debug {
+            if (mutterKeystore.exists()) {
+                storeFile mutterKeystore
+                storePassword "android"
+                keyAlias "androiddebugkey"
+                keyPassword "android"
+            }
+        }
+    }
+
+    buildFeatures { buildConfig true }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = "17" }
+}
+// Coroutines, the Kotlin form of the async tasks and cancellation Stardive's loop is built on; OkHttp for the
+// session's WebSocket (Android has no WebSocket client of its own).
+dependencies {
+    implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2"
+    implementation "com.squareup.okhttp3:okhttp:4.12.0"
+}

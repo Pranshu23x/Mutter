@@ -21,3 +21,17 @@ token.txt
 
 # scripts
 start-emulator.ps1
+
+# Cloudflare local state/secrets
+.wrangler/
+.dev.vars
+
+# EAS signing credentials (never commit)
+mobile/credentials.json
+
+# Android build output and local SDK path
+agent-android/.gradle/
+agent-android/.kotlin/
+agent-android/build/
+agent-android/app/build/
+local.properties

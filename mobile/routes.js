@@ -5,4 +5,5 @@ export const SCREENS = Object.freeze({
   SETTINGS: "settings",
   ACCOUNT: "account",
   PERSONALIZATION: "personalization",
+  AGENT: "agent",
 });

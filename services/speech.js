@@ -1,7 +1,7 @@
 import { Router } from "express";
 import multer from "multer"; //middleware that handles file uploads
 import {translateSpeech} from "./sarvam.js";
-import {authenticate} from "../middleware/auth.js"
+import {authenticateDictation} from "../middleware/auth.js"
 import { checkWordLimit } from "../middleware/wordLimiter.js";
 import { getTodayUsage, updateTodayUsage } from "../db/wordUsage.js";
 import supabase from "../db/supabase.js";
@@ -14,17 +14,24 @@ const upload=multer({
 });
 const VALID_PERSONA=["Work" , "Email" , "Personal" ,"Other"]
 
-router.post('/speech-to-text-translate' , authenticate, checkWordLimit,upload.single('file') , async(req,res)=>{
+router.post('/speech-to-text-translate' , authenticateDictation, checkWordLimit,upload.single('file') , async(req,res)=>{
     try{
         if(!req.file){
             return res.status(400).json({error:"No audio captured"})
+        }
+        // A recording cut short (the phone killed the app) has no sizes in its WAV header yet: fill them in.
+        const audio = req.file.buffer;
+        if (audio.length > 44 && audio.toString("ascii", 0, 4) === "RIFF" && audio.readUInt32LE(40) === 0) {
+            audio.writeUInt32LE(audio.length - 8, 4);
+            audio.writeUInt32LE(audio.length - 44, 40);
         }
         const persona= req.body.persona||"Work"; //default to work
         
         if(!VALID_PERSONA.includes(persona)){
             return res.status(400).json({error: "Invalid persona — must be one of: Work, Email, Personal, Other"})
         }
-        const result=await translateSpeech(req.file, req.body);
+        // personalization = the user's per-mode picks saved by the app's Personalization screen
+        const result=await translateSpeech(req.file, {...req.body, personalization: req.user.user_metadata?.personalization});
         //The audio file gets attached to req.file as a buffer object
         //Any other fields (like "model" or "prompt") go into req.body
 

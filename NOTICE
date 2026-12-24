@@ -1,0 +1,17 @@
+Mutter and Mutter Agent
+Copyright (C) 2026 Pranshu23x and Mutter contributors
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU Affero General Public License, version 3 or (at your
+option) any later version. It is distributed WITHOUT ANY WARRANTY. See LICENSE.
+
+SPDX-License-Identifier: AGPL-3.0-or-later
+
+Third-party code keeps its own license:
+
+- Parts of agent/ and agent-android/ are ported from Stardive
+  (https://github.com/DanielOu1208/stardive), Apache License 2.0, and have been
+  modified. See LICENSES/Apache-2.0.txt.
+- mobile/LICENSE is the MIT notice of the Expo template the app started from.
+  It covers that template code, not the rest of mobile/.
+- Dependencies installed from package managers keep their own licenses.

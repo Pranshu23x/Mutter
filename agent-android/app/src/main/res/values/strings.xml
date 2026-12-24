@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="service_description">Mutter Agent reads the screen and taps, types and scrolls to finish tasks you give it by voice in Mutter. It acts only after you give a command, and anything that sends, pays or deletes waits 3 seconds so you can stop it.</string>
+</resources>
