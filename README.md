@@ -1,10 +1,17 @@
 # Mutter Agent
 
-**Say it. Your Android phone does it.**
+**Say it in your language. Your Android phone does it.**
 
 An open-source voice agent for Android. It listens, reads the screen, taps through your apps and talks back, in English, Hindi, Bengali, Tamil, Hinglish and other Indian languages.
 
 [Try the open beta](https://lnkd.in/dHVbNuAA) · [License: AGPL-3.0](LICENSE)
+
+## Speak your language
+
+No need to speak English, or to mix it out of your Hindi.
+
+- **Command your phone** with the agent: just say what you want done.
+- **Dictate anywhere** with Mutter: talk in Hindi, Bengali, Tamil, Hinglish or another Indian language and get clean English text.
 
 ## See it work
 
@@ -42,7 +49,16 @@ flowchart LR
 | **TTS** (text to speech) | Sarvam `bulbul:v3`, falling back to Android's built-in voice. |
 | **Safety** | Actions that send, post, pay, call or delete get a 3-second countdown you can cancel. |
 
-The repo also holds **Mutter**, the voice dictation app: the same Sarvam speech to text, plus a Groq model that cleans up what you said.
+### Voice typing (Mutter)
+
+The repo also holds **Mutter**, everyday speech to text:
+
+```mermaid
+flowchart LR
+    V([Speak in your language]) --> STT[Sarvam Saaras v3<br>to English]
+    STT --> C[Groq model<br>cleans it up]
+    C --> T([Text where you're typing])
+```
 
 ## Privacy
 
