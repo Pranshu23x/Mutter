@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AppState, Dimensions, PixelRatio, Platform } from "react-native";
 import { Asset } from "expo-asset";
 import * as FileSystem from "expo-file-system/legacy";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import { KEYS, getSetting, setSetting } from "./db/settings";
 import FloatingBubble from "@increase21/rn-floating-bubble";
 
 const BUBBLE_SIZE_DP = 52;
@@ -10,8 +10,6 @@ const BUBBLE_SIZE_DP = 52;
 // screen (clear of the keyboard, which covers the bottom when a text field is focused).
 // The native side snaps it flush to the edge.
 const BUBBLE_TOP_GAP_DP = 140; // below the status bar and most app headers
-const BUBBLE_OPACITY_KEY = "@mutter/bubble-opacity";
-const BUBBLE_ENABLED_KEY = "@mutter/bubble-enabled";
 const DEFAULT_BUBBLE_OPACITY = 0.9;
 const DEFAULT_BUBBLE_OPTIONS = {
   size: BUBBLE_SIZE_DP,
@@ -81,20 +79,17 @@ export function useFloatingBubbleController() {
 
   useEffect(() => {
     (async () => {
-      const [values, hasOverlayPermission, hasTextInputPermission] = await Promise.all([
-        AsyncStorage.multiGet([BUBBLE_OPACITY_KEY, BUBBLE_ENABLED_KEY]),
+      const [hasOverlayPermission, hasTextInputPermission] = await Promise.all([
         FloatingBubble.hasPermission(),
         FloatingBubble.hasTextInputPermission(),
       ]);
-      const storedOpacity = values[0][1];
-      const storedEnabled = values[1][1];
-      const parsedOpacity = Number(storedOpacity);
-      if (storedOpacity !== null && Number.isFinite(parsedOpacity)) {
+      const parsedOpacity = Number(getSetting(KEYS.BUBBLE_OPACITY, null));
+      if (getSetting(KEYS.BUBBLE_OPACITY, null) !== null && Number.isFinite(parsedOpacity)) {
         setOpacityState(Math.min(1, Math.max(0.25, parsedOpacity)));
       }
       setPermissionState(hasOverlayPermission ? "granted" : "denied");
       setTextInputPermissionState(hasTextInputPermission ? "granted" : "denied");
-      const shouldEnable = hasOverlayPermission && storedEnabled === "true";
+      const shouldEnable = hasOverlayPermission && getSetting(KEYS.BUBBLE_ENABLED, false) === true;
       setEnabled(shouldEnable);
       if (!shouldEnable || !hasTextInputPermission) {
         await FloatingBubble.hide().catch(() => {});
@@ -190,7 +185,7 @@ export function useFloatingBubbleController() {
     }
 
     setOpacityState(nextValue);
-    await AsyncStorage.setItem(BUBBLE_OPACITY_KEY, String(nextValue));
+    setSetting(KEYS.BUBBLE_OPACITY, nextValue);
 
     if (isShowing) {
       await show(nextValue);
@@ -217,6 +212,26 @@ export function useFloatingBubbleController() {
       return false;
     }
     await FloatingBubble.configureVoiceSession(baseUrl, token, persona);
+    return true;
+  }, []);
+
+  const setOutputLanguage = useCallback(async (code = "en") => {
+    if (Platform.OS !== "android") {
+      return false;
+    }
+    await FloatingBubble.setOutputLanguage(code);
+    return true;
+  }, []);
+
+  // Turning the bubble off in Settings: hide it now and keep it off across restarts.
+  const disableBubble = useCallback(async () => {
+    if (Platform.OS !== "android") {
+      return false;
+    }
+    setSetting(KEYS.BUBBLE_ENABLED, false);
+    setEnabled(false);
+    await FloatingBubble.hide().catch(() => {});
+    setIsShowing(false);
     return true;
   }, []);
 
@@ -285,7 +300,7 @@ export function useFloatingBubbleController() {
     if (!granted) {
       setPermissionState("denied");
       setEnabled(false);
-      await AsyncStorage.removeItem(BUBBLE_ENABLED_KEY);
+      setSetting(KEYS.BUBBLE_ENABLED, false);
       return false;
     }
 
@@ -294,7 +309,7 @@ export function useFloatingBubbleController() {
       const options = await buildBubbleOptions(opacity);
       await FloatingBubble.configure(options);
       setPermissionState("granted");
-      await AsyncStorage.setItem(BUBBLE_ENABLED_KEY, "true");
+      setSetting(KEYS.BUBBLE_ENABLED, true);
       setEnabled(true);
       return true;
     } finally {
@@ -337,6 +352,8 @@ export function useFloatingBubbleController() {
     enabled,
     hide,
     configureVoiceSession,
+    setOutputLanguage,
+    disableBubble,
     isBusy,
     isShowing,
     needsRestrictedUnlock,

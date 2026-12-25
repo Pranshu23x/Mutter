@@ -26,7 +26,7 @@ index 8652af9..c7de30c 100644
    implementation "androidx.core:core-ktx:1.12.0"
  }
 diff --git a/node_modules/@increase21/rn-floating-bubble/android/src/main/AndroidManifest.xml b/node_modules/@increase21/rn-floating-bubble/android/src/main/AndroidManifest.xml
-index abfce0e..a64e3c7 100644
+index abfce0e..ce8b240 100644
 --- a/node_modules/@increase21/rn-floating-bubble/android/src/main/AndroidManifest.xml
 +++ b/node_modules/@increase21/rn-floating-bubble/android/src/main/AndroidManifest.xml
 @@ -9,17 +9,59 @@
@@ -92,7 +92,7 @@ index abfce0e..a64e3c7 100644
  </manifest>
 diff --git a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/AgentPanel.kt b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/AgentPanel.kt
 new file mode 100644
-index 0000000..d9cd610
+index 0000000..843a83d
 --- /dev/null
 +++ b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/AgentPanel.kt
 @@ -0,0 +1,177 @@
@@ -275,7 +275,7 @@ index 0000000..d9cd610
 +}
 diff --git a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/BootReceiver.kt b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/BootReceiver.kt
 new file mode 100644
-index 0000000..106ee1c
+index 0000000..0971b66
 --- /dev/null
 +++ b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/BootReceiver.kt
 @@ -0,0 +1,21 @@
@@ -301,7 +301,7 @@ index 0000000..106ee1c
 +    }
 +}
 diff --git a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleModule.kt b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleModule.kt
-index 39c15a4..c2429db 100644
+index 39c15a4..e1d11c8 100644
 --- a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleModule.kt
 +++ b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleModule.kt
 @@ -1,10 +1,12 @@
@@ -381,13 +381,20 @@ index 39c15a4..c2429db 100644
      @ReactMethod
      fun hide(promise: Promise) {
          reactContext.stopService(
-@@ -99,6 +137,82 @@ class FloatingBubbleModule(
+@@ -99,6 +137,89 @@ class FloatingBubbleModule(
          promise.resolve(hasOverlayPermission())
      }
  
 +    @ReactMethod
 +    fun configureVoiceSession(baseUrl: String, token: String, persona: String, promise: Promise) {
 +        FloatingBubbleService.saveVoiceConfiguration(reactContext, baseUrl, token, persona)
++        promise.resolve(null)
++    }
++
++    /** Language the bubble's text is written in: "en" (default), "hi", "hinglish", "es", ... */
++    @ReactMethod
++    fun setOutputLanguage(code: String, promise: Promise) {
++        FloatingBubbleService.saveOutputLanguage(reactContext, code)
 +        promise.resolve(null)
 +    }
 +
@@ -464,7 +471,7 @@ index 39c15a4..c2429db 100644
      /**
       * Opens the system "Display over other apps" settings page.
       *
-@@ -114,14 +228,17 @@ class FloatingBubbleModule(
+@@ -114,14 +235,17 @@ class FloatingBubbleModule(
          }
  
          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -483,7 +490,7 @@ index 39c15a4..c2429db 100644
                  ?: run {
                      pendingPermissionPromise = null
                      promise.reject("NO_ACTIVITY", "No current activity found.")
-@@ -150,16 +267,59 @@ class FloatingBubbleModule(
+@@ -150,16 +274,59 @@ class FloatingBubbleModule(
          reactContext.removeLifecycleEventListener(this)
      }
  
@@ -544,7 +551,7 @@ index 39c15a4..c2429db 100644
      private fun isBubbleServiceRunning(): Boolean {
          val manager = reactContext.getSystemService(Context.ACTIVITY_SERVICE)
 diff --git a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleService.kt b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleService.kt
-index 856d4d7..56c61f4 100644
+index 856d4d7..07effc7 100644
 --- a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleService.kt
 +++ b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleService.kt
 @@ -1,34 +1,66 @@
@@ -640,7 +647,7 @@ index 856d4d7..56c61f4 100644
      // -------------------------------------------------------------------------
      // Companion / constants
      // -------------------------------------------------------------------------
-@@ -56,11 +89,189 @@ class FloatingBubbleService : Service() {
+@@ -56,11 +89,202 @@ class FloatingBubbleService : Service() {
          const val EXTRA_ICON              = "icon"
          const val EXTRA_INITIAL_X         = "initialX"
          const val EXTRA_INITIAL_Y         = "initialY"
@@ -663,10 +670,14 @@ index 856d4d7..56c61f4 100644
 +        private const val PREF_VOICE_TOKEN = "voiceToken"
 +        /** The server's 30-day dictation-only key, so the bubble still works after the app's login copy expires. */
 +        private const val PREF_DEVICE_TOKEN = "deviceToken"
-+        /** Recordings not yet turned into text, in filesDir: the app lists them for retry. */
++        /** Every recording lands here first (with a <stem>.json result once its text arrives); the app
++         *  moves them into its own history (SQLite + mutter-history/) each time it opens. */
 +        private const val PENDING_DIR = "mutter-pending"
-+        private const val MAX_PENDING = 10
++        /** Only a safety cap for when the app is never opened; the app empties this folder on every launch. */
++        private const val MAX_PENDING = 300
 +        private const val PREF_VOICE_PERSONA = "voicePersona"
++        /** Language the cleaned text is written in ("en" = English, the default). */
++        private const val PREF_VOICE_OUTPUT = "voiceOutput"
 +        private const val PREF_AGENT_PINNED = "agentPinned"
 +        // Dropping the bubble on the target that appears while dragging hides it this long.
 +        private const val PREF_PAUSED_UNTIL = "pausedUntil"
@@ -697,10 +708,13 @@ index 856d4d7..56c61f4 100644
 +        // Bubble visual design: squircle idle glyph, three-shape row while listening/
 +        // processing (cancel circle / waveform pill / finish circle) instead of one
 +        // long overlapping pill.
-+        private const val COLOR_SURFACE  = "#141316"
++        private const val COLOR_SURFACE  = "#111111"
 +        private const val COLOR_INK      = "#FFFFFF"
-+        private const val COLOR_PURPLE   = "#5B3A78"
-+        private const val COLOR_OUTLINE  = "#33FFFFFF"
++        private const val COLOR_ACCENT   = "#FF6B1A"
++        private const val COLOR_ON_ACCENT = "#000000"
++        /** Talking to the agent: a deep orange pill, so it never looks like plain dictation. */
++        private const val COLOR_PURPLE   = "#5A2408"
++        private const val COLOR_OUTLINE  = "#26FFFFFF"
 +        private const val IDLE_SIZE_DP     = 48
 +        private const val IDLE_CORNER_DP   = 24
 +        private const val CIRCLE_SIZE_DP   = 44
@@ -738,6 +752,12 @@ index 856d4d7..56c61f4 100644
 +                .putFloat(PREF_OPACITY, opacity.toFloat())
 +                .putBoolean(PREF_ENABLED, true)
 +                .remove(PREF_PAUSED_UNTIL) // turning the bubble on in the app ends a pause
++                .apply()
++        }
++
++        fun saveOutputLanguage(context: Context, code: String) {
++            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
++                .putString(PREF_VOICE_OUTPUT, code.ifBlank { "en" })
 +                .apply()
 +        }
 +
@@ -830,7 +850,7 @@ index 856d4d7..56c61f4 100644
      }
  
      // -------------------------------------------------------------------------
-@@ -68,15 +279,60 @@ class FloatingBubbleService : Service() {
+@@ -68,15 +292,62 @@ class FloatingBubbleService : Service() {
      // -------------------------------------------------------------------------
  
      private var windowManager: WindowManager?       = null
@@ -885,6 +905,8 @@ index 856d4d7..56c61f4 100644
 +    @Volatile private var streamBroken = false
 +    /** Server, login and mode of the current dictation, for the upload fallback. */
 +    private var lastStream: Triple<String, String, String>? = null
++    /** Output language of the current dictation (sent with the live stream and the upload fallback). */
++    private var currentOutput = "en"
 +    private val streamHttpClient: OkHttpClient by lazy {
 +        OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS).build()
 +    }
@@ -893,7 +915,7 @@ index 856d4d7..56c61f4 100644
  
      // -------------------------------------------------------------------------
      // Service lifecycle
-@@ -92,22 +348,45 @@ class FloatingBubbleService : Service() {
+@@ -92,22 +363,45 @@ class FloatingBubbleService : Service() {
      override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
          intent?.let {
              bubbleSizeDp    = it.getIntExtra(EXTRA_SIZE,              60)
@@ -904,14 +926,14 @@ index 856d4d7..56c61f4 100644
              initialX        = it.getIntExtra(EXTRA_INITIAL_X,         0)
              initialY        = it.getIntExtra(EXTRA_INITIAL_Y,         100)
 +            bubbleOpacity   = it.getDoubleExtra(EXTRA_OPACITY,        1.0).toFloat().coerceIn(0.25f, 1f)
++        }
++
++        if (bubbleView != null) {
++            return START_STICKY
          }
  
 -        // Must call startForeground before doing UI work on API 26+
 -        startForeground(NOTIFICATION_ID, buildNotification())
-+        if (bubbleView != null) {
-+            return START_STICKY
-+        }
-+
 +        // The idle bubble is an overlay service. It must not claim the
 +        // microphone foreground-service type until the user starts dictation.
 +        try {
@@ -942,7 +964,7 @@ index 856d4d7..56c61f4 100644
          removeBubble()
      }
  
-@@ -118,13 +397,108 @@ class FloatingBubbleService : Service() {
+@@ -118,13 +412,108 @@ class FloatingBubbleService : Service() {
      private fun setupBubble() {
          windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
  
@@ -960,9 +982,8 @@ index 856d4d7..56c61f4 100644
 +            alpha = bubbleOpacity
 +            isSoundEffectsEnabled = false
 +            isHapticFeedbackEnabled = false
-         }
- 
--        bubbleView!!.setImageBitmap(resolveIcon(sizePx))
++        }
++
 +        // --- Idle: squircle with a static waveform-bars glyph ---
 +        idleWaveform = WaveformView(this, barCount = 5, barColor = Color.parseColor(COLOR_INK)).apply {
 +            setStaticLevels(0.45f, 0.75f, 1.0f, 0.7f, 0.4f)
@@ -981,15 +1002,16 @@ index 856d4d7..56c61f4 100644
 +                val logoView = ImageView(this@FloatingBubbleService).apply {
 +                    setImageBitmap(logo)
 +                    scaleType = ImageView.ScaleType.FIT_CENTER
-+                    setColorFilter(Color.parseColor(COLOR_INK), PorterDuff.Mode.SRC_IN)
++                    setColorFilter(Color.parseColor(COLOR_ACCENT), PorterDuff.Mode.SRC_IN)
 +                }
 +                addView(logoView, FrameLayout.LayoutParams(dp2px(23), dp2px(13), Gravity.CENTER))
 +            } else {
 +                addView(idleWaveform, FrameLayout.LayoutParams(dp2px(18), dp2px(13), Gravity.CENTER))
 +            }
-+        }
+         }
 +        bubbleView!!.addView(idleContainer, FrameLayout.LayoutParams(idleSizePx, idleSizePx, Gravity.CENTER))
-+
+ 
+-        bubbleView!!.setImageBitmap(resolveIcon(sizePx))
 +        // --- Listening/processing: cancel circle \u00b7 waveform pill \u00b7 finish circle ---
 +        val cancelGlyph = TextView(this).apply {
 +            text = "\u2715"
@@ -1004,7 +1026,7 @@ index 856d4d7..56c61f4 100644
 +            addView(cancelGlyph, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 +        }
 +
-+        waveformView = WaveformView(this, barCount = 9, barColor = Color.parseColor(COLOR_INK))
++        waveformView = WaveformView(this, barCount = 9, barColor = Color.parseColor(COLOR_ACCENT))
 +        stateLabel = TextView(this).apply {
 +            setTextColor(Color.parseColor(COLOR_INK))
 +            textSize = 12f
@@ -1029,13 +1051,13 @@ index 856d4d7..56c61f4 100644
 +
 +        val finishGlyph = TextView(this).apply {
 +            text = "\u2713"
-+            setTextColor(Color.WHITE)
++            setTextColor(Color.parseColor(COLOR_ON_ACCENT))
 +            textSize = 15f
 +            gravity = Gravity.CENTER
 +            isSoundEffectsEnabled = false
 +        }
 +        finishCircle = FrameLayout(this).apply {
-+            background = circleBackground(COLOR_PURPLE)
++            background = circleBackground(COLOR_INK)
 +            elevation = 2f
 +            addView(finishGlyph, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 +        }
@@ -1056,7 +1078,7 @@ index 856d4d7..56c61f4 100644
  
          val windowType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
              WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-@@ -132,8 +506,8 @@ class FloatingBubbleService : Service() {
+@@ -132,8 +521,8 @@ class FloatingBubbleService : Service() {
              @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
  
          params = WindowManager.LayoutParams(
@@ -1067,7 +1089,7 @@ index 856d4d7..56c61f4 100644
              windowType,
              WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                      WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-@@ -143,96 +517,879 @@ class FloatingBubbleService : Service() {
+@@ -143,96 +532,919 @@ class FloatingBubbleService : Service() {
              x = initialX
              y = initialY
          }
@@ -1384,6 +1406,7 @@ index 856d4d7..56c61f4 100644
 +        if (pcm.size < MIN_STREAM_BYTES) { handleStreamFailure("Too short"); return }
 +        val body = okhttp3.MultipartBody.Builder().setType(okhttp3.MultipartBody.FORM)
 +            .addFormDataPart("persona", persona)
++            .addFormDataPart("output", currentOutput)
 +            .addFormDataPart("file", "dictation.wav", wav(pcm).toRequestBody("audio/wav".toMediaType()))
 +            .build()
 +        val request = Request.Builder().url(baseUrl.trimEnd('/') + "/api/speech-to-text-translate")
@@ -1392,7 +1415,7 @@ index 856d4d7..56c61f4 100644
 +        streamHttpClient.newCall(request).enqueue(object : okhttp3.Callback {
 +            override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
 +                mainHandler.post { handleStreamFailure("No connection", canRetry = true) }
-             }
++            }
 +            override fun onResponse(call: okhttp3.Call, response: Response) {
 +                val json = runCatching { JSONObject(response.body?.string().orEmpty()) }.getOrNull()
 +                if (!response.isSuccessful || json == null) {
@@ -1431,10 +1454,47 @@ index 856d4d7..56c61f4 100644
 +
 +    private fun closePendingFile(delete: Boolean) {
 +        synchronized(recording) {
++            val wasOpen = pendingFile != null
 +            runCatching { pendingFile?.close() }
 +            pendingFile = null
 +            if (delete) { pendingPath?.delete(); pendingPath = null }
-         }
++            else if (wasOpen) pendingPath?.let { fixWavHeader(it) }
++        }
++    }
++
++    /** Writes the real RIFF and data sizes, so the saved recording plays back in the app. */
++    private fun fixWavHeader(file: java.io.File) {
++        runCatching {
++            java.io.RandomAccessFile(file, "rw").use { raf ->
++                val length = raf.length()
++                if (length < 44) return@use
++                fun le(value: Long) = java.nio.ByteBuffer.allocate(4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
++                    .putInt(value.toInt()).array()
++                raf.seek(4); raf.write(le(length - 8))
++                raf.seek(40); raf.write(le(length - 44))
+             }
++        }.onFailure { Log.w(debugTag, "could not finish the recording header", it) }
++    }
++
++    /** Keeps the recording and writes its result next to it (<stem>.json) for the app's history. */
++    private fun saveResult(json: JSONObject) {
++        val audio = pendingPath
++        closePendingFile(delete = false)
++        pendingPath = null
++        if (audio == null) return
++        runCatching {
++            val meta = JSONObject()
++                .put("transcript", json.optString("transcript"))
++                .put("text", json.optString("parsedOutput"))
++                .put("persona", json.optString("persona"))
++                .put("outputLanguage", currentOutput)
++                .put("wordsSpoken", json.optInt("wordsSpoken"))
++                .put("finishedAt", System.currentTimeMillis())
++            val target = java.io.File(audio.parentFile, audio.name.removeSuffix(".wav") + ".json")
++            val partial = java.io.File(target.path + ".part")
++            partial.writeText(meta.toString())
++            if (!partial.renameTo(target)) { target.writeText(meta.toString()); partial.delete() }
++        }.onFailure { Log.w(debugTag, "could not save the result", it) }
 +    }
 +
 +    /** 16 kHz mono 16-bit PCM with a WAV header. */
@@ -1460,10 +1520,7 @@ index 856d4d7..56c61f4 100644
 +        contractToPill()
 +        mainHandler.postDelayed({ collapseAfterProcessing() }, 300L)
 +    }
- 
--        // 2. App launcher icon
--        if (useLauncherIcon) {
--            getLauncherIconBitmap(sizePx)?.let { return clipToCircle(it) }
++
 +    /** Waveform pill -> idle squircle: the pill shrinks and fades as the squircle
 +     *  scales back in underneath it. */
 +    private fun collapseAfterProcessing() {
@@ -1480,7 +1537,7 @@ index 856d4d7..56c61f4 100644
 +            alpha = 0f
 +            scaleX = 0.85f
 +            scaleY = 0.85f
-         }
++        }
 +        morphWindow(COLLAPSE_MS, idleSize, frame = { p ->
 +            pill?.alpha = (1f - p * 1.6f).coerceAtLeast(0f)
 +            val q = ((p - 0.35f) / 0.65f).coerceIn(0f, 1f)
@@ -1502,30 +1559,34 @@ index 856d4d7..56c61f4 100644
 +        if (!promoteToMicrophoneForeground()) {
 +            showPillMessage("Mic unavailable")
 +            return
-+        }
+         }
 +        if (agentMode) { startAgentRecognition(); return }
-+
+ 
+-        // 2. App launcher icon
+-        if (useLauncherIcon) {
+-            getLauncherIconBitmap(sizePx)?.let { return clipToCircle(it) }
 +        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 +        val baseUrl = prefs.getString(PREF_VOICE_BASE_URL, null)
 +        val login = prefs.getString(PREF_VOICE_TOKEN, null)
 +        val token = if (login.isNullOrBlank()) null else prefs.getString(PREF_DEVICE_TOKEN, null) ?: login
 +        val persona = prefs.getString(PREF_VOICE_PERSONA, "Work") ?: "Work"
++        currentOutput = prefs.getString(PREF_VOICE_OUTPUT, "en")?.ifBlank { "en" } ?: "en"
 +        if (baseUrl.isNullOrBlank() || token.isNullOrBlank()) {
 +            showPillMessage("Sign in required")
 +            return
-+        }
-+
+         }
+ 
+-        // 3. Coloured circle fallback
+-        return buildColoredCircle(sizePx, bubbleColor)
 +        // http(s):// -> ws(s):// — e.g. "https://api.example.com" -> "wss://api.example.com"
 +        val wsUrl = baseUrl.trimEnd('/').replaceFirst(Regex("^http"), "ws") +
-+            "/api/speech-stream?persona=" + Uri.encode(persona)
++            "/api/speech-stream?persona=" + Uri.encode(persona) + "&output=" + Uri.encode(currentOutput)
 +
 +        val request = Request.Builder()
 +            .url(wsUrl)
 +            .addHeader("Authorization", "Bearer $token")
 +            .build()
- 
--        // 3. Coloured circle fallback
--        return buildColoredCircle(sizePx, bubbleColor)
++
 +        streamResultReceived = false
 +        bytesStreamed = 0L
 +        // A copy of the recording, so a dropped connection never loses the dictation (see uploadRecording).
@@ -1856,7 +1917,7 @@ index 856d4d7..56c61f4 100644
 +        }
 +        when (json.optString("type")) {
 +            "result" -> {
-+                if (json.optString("parsedOutput").isNotBlank()) closePendingFile(delete = true)
++                if (json.optString("parsedOutput").isNotBlank()) saveResult(json)
 +                streamResultReceived = true
 +                mainHandler.removeCallbacks(resultDeadline)
 +                val translated = json.optString("parsedOutput").takeIf { it.isNotBlank() }
@@ -1912,6 +1973,7 @@ index 856d4d7..56c61f4 100644
 -        canvas.drawCircle(size / 2f, size / 2f, size / 2f, maskPaint)
 +    private fun handleStreamFailure(message: String, canRetry: Boolean = false) {
 +        stopAudioCapture() // the mic now starts before the connect, so a failed connect must release it
++        closePendingFile(delete = false) // keeps the path: a later pill retry still records its result
 +        if (bubbleMode == BubbleMode.LISTENING) { bubbleMode = BubbleMode.PROCESSING; contractToPill() }
 +        waveformView?.setMode(WaveformView.Mode.STATIC)
 +        retryable = canRetry && !agentMode && synchronized(recording) { recording.size() } >= MIN_STREAM_BYTES
@@ -2002,7 +2064,7 @@ index 856d4d7..56c61f4 100644
  
      private fun attachTouchListener() {
          var downParamsX = 0
-@@ -240,34 +1397,123 @@ class FloatingBubbleService : Service() {
+@@ -240,34 +1452,123 @@ class FloatingBubbleService : Service() {
          var downRawX    = 0f
          var downRawY    = 0f
          var isDragging  = false
@@ -2131,7 +2193,7 @@ index 856d4d7..56c61f4 100644
                      true
                  }
  
-@@ -276,22 +1522,150 @@ class FloatingBubbleService : Service() {
+@@ -276,22 +1577,150 @@ class FloatingBubbleService : Service() {
          }
      }
  
@@ -2292,7 +2354,7 @@ index 856d4d7..56c61f4 100644
                  safeUpdateLayout()
              }
              start()
-@@ -304,22 +1678,6 @@ class FloatingBubbleService : Service() {
+@@ -304,22 +1733,6 @@ class FloatingBubbleService : Service() {
          } catch (_: Exception) { /* view already removed */ }
      }
  
@@ -2315,7 +2377,7 @@ index 856d4d7..56c61f4 100644
      // -------------------------------------------------------------------------
      // Notification (required for foreground service)
      // -------------------------------------------------------------------------
-@@ -360,46 +1718,131 @@ class FloatingBubbleService : Service() {
+@@ -360,46 +1773,131 @@ class FloatingBubbleService : Service() {
      // Generic helpers
      // -------------------------------------------------------------------------
  
@@ -2481,7 +2543,7 @@ index 856d4d7..56c61f4 100644
  }
 diff --git a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/MutterTextInputAccessibilityService.kt b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/MutterTextInputAccessibilityService.kt
 new file mode 100644
-index 0000000..e596d73
+index 0000000..eb7c5e8
 --- /dev/null
 +++ b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/MutterTextInputAccessibilityService.kt
 @@ -0,0 +1,173 @@
@@ -2659,7 +2721,7 @@ index 0000000..e596d73
 +    }
 +}
 diff --git a/node_modules/@increase21/rn-floating-bubble/android/src/main/res/values/strings.xml b/node_modules/@increase21/rn-floating-bubble/android/src/main/res/values/strings.xml
-index 5d3adb3..dd378b7 100644
+index 5d3adb3..735e5fc 100644
 --- a/node_modules/@increase21/rn-floating-bubble/android/src/main/res/values/strings.xml
 +++ b/node_modules/@increase21/rn-floating-bubble/android/src/main/res/values/strings.xml
 @@ -4,4 +4,5 @@
@@ -2670,7 +2732,7 @@ index 5d3adb3..dd378b7 100644
  </resources>
 diff --git a/node_modules/@increase21/rn-floating-bubble/android/src/main/res/xml/mutter_text_input_accessibility_service.xml b/node_modules/@increase21/rn-floating-bubble/android/src/main/res/xml/mutter_text_input_accessibility_service.xml
 new file mode 100644
-index 0000000..8a1d67f
+index 0000000..7bd0d4b
 --- /dev/null
 +++ b/node_modules/@increase21/rn-floating-bubble/android/src/main/res/xml/mutter_text_input_accessibility_service.xml
 @@ -0,0 +1,8 @@
@@ -2683,7 +2745,7 @@ index 0000000..8a1d67f
 +    android:notificationTimeout="100"
 +    android:accessibilityFlags="flagRetrieveInteractiveWindows" />
 diff --git a/node_modules/@increase21/rn-floating-bubble/lib/index.d.ts b/node_modules/@increase21/rn-floating-bubble/lib/index.d.ts
-index 03f5eba..6ea69ac 100644
+index 03f5eba..326515c 100644
 --- a/node_modules/@increase21/rn-floating-bubble/lib/index.d.ts
 +++ b/node_modules/@increase21/rn-floating-bubble/lib/index.d.ts
 @@ -34,6 +34,8 @@ export interface FloatingBubbleOptions {
@@ -2703,11 +2765,13 @@ index 03f5eba..6ea69ac 100644
      /**
       * Hide and destroy the floating bubble.
       */
-@@ -57,6 +60,10 @@ declare const FloatingBubble: {
+@@ -57,6 +60,12 @@ declare const FloatingBubble: {
       * Returns `true` if the SYSTEM_ALERT_WINDOW permission has been granted.
       */
      hasPermission(): Promise<boolean>;
 +    configureVoiceSession(baseUrl: string, token: string, persona?: string): Promise<void>;
++    /** Language the cleaned text is written in ("en" by default). */
++    setOutputLanguage(code?: string): Promise<void>;
 +    hasTextInputPermission(): Promise<boolean>;
 +    requestTextInputPermission(): Promise<boolean>;
 +    needsRestrictedSettingsUnlock(): Promise<boolean>;
@@ -2715,7 +2779,7 @@ index 03f5eba..6ea69ac 100644
       * Opens the system settings screen so the user can grant the
       * SYSTEM_ALERT_WINDOW ("Display over other apps") permission.
 diff --git a/node_modules/@increase21/rn-floating-bubble/lib/index.js b/node_modules/@increase21/rn-floating-bubble/lib/index.js
-index e5b999e..8afa158 100644
+index e5b999e..e507904 100644
 --- a/node_modules/@increase21/rn-floating-bubble/lib/index.js
 +++ b/node_modules/@increase21/rn-floating-bubble/lib/index.js
 @@ -32,9 +32,26 @@ const FloatingBubble = {
@@ -2745,7 +2809,7 @@ index e5b999e..8afa158 100644
      /**
       * Hide and destroy the floating bubble.
       */
-@@ -62,6 +79,30 @@ const FloatingBubble = {
+@@ -62,6 +79,36 @@ const FloatingBubble = {
          }
          return NativeFloatingBubble.hasPermission();
      },
@@ -2754,6 +2818,12 @@ index e5b999e..8afa158 100644
 +            return Promise.resolve();
 +        }
 +        return NativeFloatingBubble.configureVoiceSession(baseUrl, token, persona);
++    },
++    setOutputLanguage(code = 'en') {
++        if (Platform.OS !== 'android' || !NativeFloatingBubble.setOutputLanguage) {
++            return Promise.resolve();
++        }
++        return NativeFloatingBubble.setOutputLanguage(code);
 +    },
 +    hasTextInputPermission() {
 +        if (Platform.OS !== 'android') {
@@ -2777,7 +2847,7 @@ index e5b999e..8afa158 100644
       * Opens the system settings screen so the user can grant the
       * SYSTEM_ALERT_WINDOW ("Display over other apps") permission.
 diff --git a/node_modules/@increase21/rn-floating-bubble/src/index.ts b/node_modules/@increase21/rn-floating-bubble/src/index.ts
-index bcdcc0c..44a176e 100644
+index bcdcc0c..d7de125 100644
 --- a/node_modules/@increase21/rn-floating-bubble/src/index.ts
 +++ b/node_modules/@increase21/rn-floating-bubble/src/index.ts
 @@ -53,6 +53,8 @@ export interface FloatingBubbleOptions {

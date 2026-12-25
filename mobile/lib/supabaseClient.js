@@ -1,6 +1,25 @@
 import "react-native-url-polyfill/auto";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import KV from "expo-sqlite/kv-store";
 import { createClient } from "@supabase/supabase-js";
+import { migrateFromAsyncStorage } from "../db/migrate";
+
+// The login lives in SQLite (expo-sqlite's AsyncStorage-compatible key-value store).
+// Every call first waits for the one-time move out of the old AsyncStorage, so
+// updating the app never signs anyone out.
+export const authStorage = {
+  async getItem(key) {
+    await migrateFromAsyncStorage();
+    return KV.getItem(key);
+  },
+  async setItem(key, value) {
+    await migrateFromAsyncStorage();
+    return KV.setItem(key, value);
+  },
+  async removeItem(key) {
+    await migrateFromAsyncStorage();
+    return KV.removeItem(key);
+  },
+};
 
 const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
 const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
@@ -23,7 +42,7 @@ export const supabase = createClient(
   supabaseAnonKey || "placeholder-anon-key",
   {
     auth: {
-      storage: AsyncStorage,
+      storage: authStorage,
       autoRefreshToken: true,
       persistSession: true,
       // There's no URL for the client to parse on native — the OAuth redirect is
