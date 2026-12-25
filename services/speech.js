@@ -10,7 +10,7 @@ const router=Router();
 
 const upload=multer({
     storage: multer.memoryStorage(),
-    limits: { fileSize: 10 * 1024 * 1024 }, //10MB max — blocks memory DoS from huge uploads
+    limits: { fileSize: 25 * 1024 * 1024 }, //25MB max (a 10-minute 16 kHz WAV is ~19MB) — still blocks memory DoS from huge uploads
 });
 const VALID_PERSONA=["Work" , "Email" , "Personal" ,"Other"]
 
@@ -55,7 +55,7 @@ router.post('/speech-to-text-translate' , authenticateDictation, checkWordLimit,
             original_text: result.transcript,
             translated_text: result.parsedOutput,
             persona: persona,
-            language_code: 'hi-IN'
+            language_code: result.outputLanguage || 'en'
         })
         .select()
         .single()
