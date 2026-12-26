@@ -2,7 +2,7 @@ import { authenticateToken } from "../middleware/auth.js";
 import { getTodayUsage, updateTodayUsage } from "../db/wordUsage.js";
 import { getPlanLimits } from "../config/plans.js";
 import { sarvamKeys, createStreamingSession } from "./sarvam.js";
-import { persona } from "./persona.js";
+import { rewrite, normalizeOutputLanguage } from "./persona.js";
 import supabase from "../db/supabase.js";
 
 const VALID_PERSONA = ["Work", "Email", "Personal", "Other"];
@@ -34,13 +34,13 @@ function send(ws, payload) {
 
 // Background persistence (translation row + audio upload) — mirrors the
 // fire-and-forget pattern in services/speech.js. Never blocks the WS reply.
-function persistInBackground({ userId, transcript, parsedOutput, personaChoice, pcmChunks }) {
+function persistInBackground({ userId, transcript, parsedOutput, personaChoice, outputLanguage, pcmChunks }) {
     return supabase.from("translations").insert({
         user_id: userId,
         original_text: transcript,
         translated_text: parsedOutput,
         persona: personaChoice,
-        language_code: "hi-IN",
+        language_code: outputLanguage || "en",
     })
     .select()
     .single()
@@ -73,6 +73,7 @@ export async function handleStreamConnection(ws, req) {
     let session = null;
     let user = null;
     let personaChoice = "Work";
+    let outputLanguage = "en";
     let usage = 0;
     let early = null; // { text, output }: the rewrite started on the transcript so far
 
@@ -111,7 +112,7 @@ export async function handleStreamConnection(ws, req) {
                 const tTranscript = Date.now();
                 const wordsSpoken = wordCount(transcript);
                 const reused = early?.text === transcript.trim() ? await early.output : null;
-                const parsedOutput = reused ?? (wordsSpoken < 3 ? transcript : await persona(transcript, personaChoice, feelOf(user, personaChoice)));
+                const parsedOutput = reused ?? await rewrite(transcript, { style: personaChoice, feel: feelOf(user, personaChoice), outputLanguage });
                 const tPersona = Date.now();
                 const timings = {
                     sttMs: tTranscript - tStop,
@@ -129,6 +130,7 @@ export async function handleStreamConnection(ws, req) {
                     wordsSpoken,
                     wordsUsedToday: usage + wordsSpoken,
                     persona: personaChoice,
+                    outputLanguage,
                     timings,
                 });
 
@@ -145,7 +147,7 @@ export async function handleStreamConnection(ws, req) {
                 ws.close(1000, "done");
 
                 // waitUntil exists only on Workers: keeps the isolate alive until the save finishes
-                ws.waitUntil?.(persistInBackground({ userId: user.id, transcript, parsedOutput, personaChoice, pcmChunks }));
+                ws.waitUntil?.(persistInBackground({ userId: user.id, transcript, parsedOutput, personaChoice, outputLanguage, pcmChunks }));
             } catch (err) {
                 send(ws, { type: "error", message: err.message || "Translation failed" });
                 ws.close(1011, "translation failed");
@@ -209,6 +211,7 @@ export async function handleStreamConnection(ws, req) {
     const url = new URL(req.url, "http://internal");
     const requestedPersona = url.searchParams.get("persona") || "Work";
     personaChoice = VALID_PERSONA.includes(requestedPersona) ? requestedPersona : "Work";
+    outputLanguage = normalizeOutputLanguage(url.searchParams.get("output"));
 
     // The usage check (a Supabase round trip) and the Sarvam connect don't depend on each
     // other, so run them in parallel rather than back to back. Both start only after
@@ -222,7 +225,7 @@ export async function handleStreamConnection(ws, req) {
     // tapping finish (the usual case) nothing new arrives, so the finished rewrite is used straight away.
     const onTranscript = (text) => {
         if (stopped || wordCount(text) < 3) return;
-        early = { text, output: persona(text, personaChoice, feelOf(user, personaChoice)).catch(() => null) };
+        early = { text, output: rewrite(text, { style: personaChoice, feel: feelOf(user, personaChoice), outputLanguage }).catch(() => null) };
     };
     const sessionPromise = createStreamingSession({ apiKey: sarvamKeys.currentKey(), onTranscript }).then((value) => {
         stages.sarvamMs = Date.now() - tStage;

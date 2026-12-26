@@ -1,5 +1,5 @@
 import { SarvamAIClient } from "sarvamai";
-import { persona } from "./persona.js";
+import { rewrite, normalizeOutputLanguage } from "./persona.js";
 import { KeyRotator } from "../utils/apiKeyRotator.js";
 
 export const sarvamKeys = new KeyRotator("Sarvam", "SARVAM");
@@ -222,10 +222,12 @@ export async function translateSpeech(file, options={}) {
         transcribeViaWebSocket(file.buffer, options.model || "saaras:v3", apiKey)
     );
     //Skip the Groq LLM call when the transcript is empty or has <3 words — no rewrite worth the latency/cost, just pass the raw text
-    const wordsSpoken = response.transcript.trim().split(/\s+/).filter(w => w.length > 0).length;
-    const parsedOutput = wordsSpoken < 3
-        ? response.transcript
-        : await persona(response.transcript, personaChoice, options.personalization?.[personaChoice.toLowerCase()]);
+    const outputLanguage = normalizeOutputLanguage(options.output);
+    const parsedOutput = await rewrite(response.transcript, {
+        style: personaChoice,
+        feel: options.personalization?.[personaChoice.toLowerCase()],
+        outputLanguage,
+    });
 
      return {
         transcript: response.transcript,
@@ -233,6 +235,7 @@ export async function translateSpeech(file, options={}) {
         language_code,
         language_probability: response.language_probability,
         persona: personaChoice,
+        outputLanguage,
     };
 
 }
