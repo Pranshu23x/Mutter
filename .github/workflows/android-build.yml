@@ -1,0 +1,74 @@
+# Builds the Android app on GitHub's machines and attaches the APKs to the run.
+# - app-debug.apk   : emulator/dev build; loads the JavaScript from Metro (npx expo start)
+# - app-release.apk : standalone build, signed with the debug key (for testing, not the Play Store)
+# Sign-in needs the Supabase keys as repository secrets EXPO_PUBLIC_SUPABASE_URL and
+# EXPO_PUBLIC_SUPABASE_ANON_KEY; without them the release build shows a setup screen.
+# Run it by hand with "ui_test" ticked for a release APK that starts signed in as a fake
+# user (EXPO_PUBLIC_DEV_BYPASS=1), to try the standalone UI without keys. Never ship it.
+name: Android build
+
+on:
+  workflow_dispatch:
+    inputs:
+      ui_test:
+        description: "UI-test release APK (starts signed in as a fake user; never ship)"
+        type: boolean
+        default: false
+  push:
+    branches: ["master", "redesign/**"]
+    paths: ["mobile/**", ".github/workflows/android-build.yml"]
+  # Pull requests from forks get no secrets, so their APK shows the setup screen.
+  pull_request:
+    paths: ["mobile/**", ".github/workflows/android-build.yml"]
+
+concurrency:
+  group: android-${{ github.ref }}-${{ inputs.ui_test && 'uitest' || 'apk' }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      EXPO_PUBLIC_API_BASE_URL: ${{ vars.EXPO_PUBLIC_API_BASE_URL || 'https://mutter-api.pranshukr006.workers.dev' }}
+      EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+      EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+      EXPO_PUBLIC_DEV_BYPASS: ${{ inputs.ui_test && '1' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Install (applies patches/)
+        working-directory: mobile
+        run: npm ci
+
+      - name: Generate the Android project
+        working-directory: mobile
+        run: npx expo prebuild --platform android --no-install
+
+      - name: Debug APK (x86_64 emulator)
+        if: ${{ !inputs.ui_test }}
+        working-directory: mobile/android
+        run: ./gradlew assembleDebug -PreactNativeArchitectures=x86_64 --no-daemon
+
+      - name: Release APK (arm64 phones + x86_64 emulator)
+        working-directory: mobile/android
+        run: ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a,x86_64 --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mutter-android-${{ github.sha }}${{ inputs.ui_test && '-uitest' || '' }}
+          path: mobile/android/app/build/outputs/apk/**/*.apk
+          retention-days: ${{ inputs.ui_test && 3 || 14 }}
