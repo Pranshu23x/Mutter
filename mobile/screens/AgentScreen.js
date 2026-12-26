@@ -1,11 +1,14 @@
+// Mutter Agent (a separate Android app): start it, give it a task now, schedule
+// tasks, and see what it did.
 import { useCallback, useEffect, useState } from "react";
-import { StatusBar } from "expo-status-bar";
-import { LinearGradient } from "expo-linear-gradient";
-import { Linking, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { SettingsRow, SoftTouchableOpacity, ToggleSettingsRow, styles } from "../App";
+import { Linking, StyleSheet, TextInput, View } from "react-native";
+import { ArrowLeft, Download, Play } from "lucide-react-native";
 import { Agent } from "../agent";
+import { Button, Card, IconButton, Kicker, ListBlock, PageHeader, Row, Screen, Toggle, Txt } from "../ui/components";
+import { colors, fonts, radii } from "../ui/theme";
 
 const STATE_LABEL = { running: "Running", done: "Done", failed: "Didn't finish", waiting: "Needs you" };
+const STATE_COLOR = { running: colors.text, done: colors.success, failed: colors.danger, waiting: colors.accent };
 const SOURCE_LABEL = { voice: "Voice", app: "App", schedule: "Scheduled" };
 const pad = (n) => String(n).padStart(2, "0");
 const AGENT_APK_URL = "https://mutter-agent.pranshukr006.workers.dev/mutter-agent.apk";
@@ -19,7 +22,19 @@ export function parseTime(text) {
   return hour <= 23 && minute <= 59 ? { hour, minute } : null;
 }
 
-export default function AgentScreen({ onBack }) {
+function Field(props) {
+  return (
+    <TextInput
+      placeholderTextColor={colors.faint}
+      selectionColor={colors.accent}
+      cursorColor={colors.accent}
+      {...props}
+      style={[styles.input, props.style]}
+    />
+  );
+}
+
+export default function AgentScreen({ navigation }) {
   const [state, setState] = useState(undefined); // undefined = loading, null = not installed
   const [tasks, setTasks] = useState([]);
   const [schedules, setSchedules] = useState([]);
@@ -37,7 +52,7 @@ export default function AgentScreen({ onBack }) {
     setSchedules(sc);
   }, []);
 
-  // Live: tasks change while the agent works, so poll while this screen is open.
+  // Tasks change while the agent works, so poll while this screen is open.
   useEffect(() => {
     refresh();
     Agent.isPinned().then(setPinned);
@@ -67,7 +82,6 @@ export default function AgentScreen({ onBack }) {
     setTimeout(refresh, 300);
   };
 
-  // Start: the agent listens until stopped (in its app, or with the Stop on its cloud at the top of the screen).
   // The empty run hands the agent this login first, so it can sign in to its server.
   const startAgent = async () => {
     await Agent.run("");
@@ -79,124 +93,121 @@ export default function AgentScreen({ onBack }) {
     setPinned(!pinned);
   };
 
-  const status =
-    state === undefined ? "Checking…"
-      : state === null ? "Not installed. Install the Mutter Agent app to let Mutter do tasks for you."
-        : "Installed. Tap Start agent: it listens until you stop it, from its app or the Stop on the cloud at the top.";
-
   return (
-    <LinearGradient colors={["#cfe0ff", "#eaf1ff", "#ffffff"]} style={{ flex: 1 }}>
-      <SafeAreaView style={styles.settingsSafe}>
-        <StatusBar style="dark" />
-        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.settingsContent}
-          keyboardShouldPersistTaps="handled">
-          <View style={styles.settingsTopBar}>
-            <SoftTouchableOpacity onPress={onBack} style={styles.settingsBackButton}>
-              <Text style={styles.settingsBackGlyph}>{"\u2190"}</Text>
-            </SoftTouchableOpacity>
-            <Text style={styles.settingsTitle}>Agent</Text>
-            <View style={styles.settingsTopSpacer} />
+    <Screen>
+      <View style={{ paddingTop: 8 }}>
+        <IconButton icon={ArrowLeft} onPress={() => navigation.goBack()} accessibilityLabel="Back" />
+      </View>
+      <PageHeader
+        title="Mutter Agent"
+        subtitle={
+          state === undefined
+            ? "Checking…"
+            : state === null
+              ? "A separate app that does tasks on your phone when you ask."
+              : "Installed. Start it and it listens until you stop it."
+        }
+      />
+
+      {state ? (
+        <Button label="Start agent" icon={Play} variant="primary" size="lg" full onPress={startAgent} />
+      ) : state === null ? (
+        <Button label="Get Mutter Agent" icon={Download} variant="white" size="lg" full onPress={() => Linking.openURL(AGENT_APK_URL)} />
+      ) : null}
+
+      <ListBlock style={{ marginTop: 16 }}>
+        <Row
+          title="Keep the bubble on screen"
+          subtitle="Hold it to give the agent a task from any app, not only over text boxes."
+          right={<Toggle value={pinned} onChange={togglePinned} />}
+        />
+      </ListBlock>
+
+      {error ? (
+        <Txt variant="small" style={{ color: colors.danger, marginTop: 12 }}>
+          {error}
+        </Txt>
+      ) : null}
+
+      <Kicker style={{ marginTop: 26 }}>Do something now</Kicker>
+      <Card style={{ gap: 10 }}>
+        <Field value={command} onChangeText={setCommand} onSubmitEditing={run} placeholder="e.g. text Mom that I'm on my way" returnKeyType="go" />
+        <Button label="Run" variant="white" size="md" full onPress={run} disabled={!command.trim()} />
+      </Card>
+
+      <Kicker style={{ marginTop: 26 }}>Scheduled</Kicker>
+      <Card style={{ gap: 10 }}>
+        {schedules.map((s) => (
+          <View key={s.id} style={styles.item}>
+            <View style={{ flex: 1 }}>
+              <Txt variant="label">{s.command}</Txt>
+              <Txt variant="mono" style={{ marginTop: 4 }}>
+                {`${pad(s.hour)}:${pad(s.minute)} · ${s.daily ? "EVERY DAY" : "ONCE"}`}
+              </Txt>
+            </View>
+            <Button
+              label="Delete"
+              variant="ghost"
+              size="sm"
+              onPress={async () => {
+                await Agent.removeSchedule(s.id);
+                setTimeout(refresh, 300);
+              }}
+            />
           </View>
-
-          {state ? (
-            <SoftTouchableOpacity onPress={startAgent} style={[local.button, local.start]}>
-              <Text style={local.buttonText}>Start agent</Text>
-            </SoftTouchableOpacity>
-          ) : null}
-
-          <View style={styles.settingsCard}>
-            <SettingsRow title="Status" subtitle={status} />
-            {state === null ? (
-              <>
-                <View style={styles.settingsDivider} />
-                <SettingsRow title="Get Mutter Agent" subtitle="Download and install it, then come back here."
-                  showChevron onPress={() => Linking.openURL(AGENT_APK_URL)} />
-              </>
-            ) : null}
-            <View style={styles.settingsDivider} />
-            <ToggleSettingsRow title="Keep the bubble on screen"
-              description="So you can hold it and give the agent a task from any app, not only over text fields."
-              value={pinned} onToggle={togglePinned} />
+        ))}
+        <Field value={schedCommand} onChangeText={setSchedCommand} placeholder="Task, e.g. turn on dark theme" />
+        <Field value={schedTime} onChangeText={setSchedTime} placeholder="Time, e.g. 21:30" keyboardType="numbers-and-punctuation" />
+        <View style={styles.item}>
+          <View style={{ flex: 1 }}>
+            <Txt variant="label">Every day</Txt>
+            <Txt variant="meta">{daily ? "Repeats daily" : "Runs once"}</Txt>
           </View>
+          <Toggle value={daily} onChange={setDaily} />
+        </View>
+        <Button label="Add schedule" variant="quiet" size="md" full onPress={addSchedule} />
+      </Card>
 
-          {error ? <Text style={local.error}>{error}</Text> : null}
-
-          <Text style={styles.settingsSectionLabel}>DO SOMETHING NOW</Text>
-          <View style={[styles.settingsCard, local.form]}>
-            <TextInput style={local.input} value={command} onChangeText={setCommand} onSubmitEditing={run}
-              placeholder="e.g. text Mom that I'm on my way" placeholderTextColor="#8a8fa3" returnKeyType="go" />
-            <SoftTouchableOpacity onPress={run} style={local.button}>
-              <Text style={local.buttonText}>Run</Text>
-            </SoftTouchableOpacity>
-          </View>
-
-          <Text style={styles.settingsSectionLabel}>SCHEDULED</Text>
-          <View style={[styles.settingsCard, local.form]}>
-            {schedules.map((s) => (
-              <View key={s.id} style={local.row}>
-                <View style={{ flex: 1 }}>
-                  <Text style={local.rowTitle}>{s.command}</Text>
-                  <Text style={local.rowSub}>{`${pad(s.hour)}:${pad(s.minute)} · ${s.daily ? "every day" : "once"}`}</Text>
-                </View>
-                <SoftTouchableOpacity onPress={async () => { await Agent.removeSchedule(s.id); setTimeout(refresh, 300); }}
-                  style={local.remove} accessibilityLabel={`Delete schedule ${s.command}`}>
-                  <Text style={local.removeText}>Delete</Text>
-                </SoftTouchableOpacity>
+      <Kicker style={{ marginTop: 26 }}>Recent tasks</Kicker>
+      {tasks.length === 0 ? (
+        <Txt variant="small">Nothing yet.</Txt>
+      ) : (
+        <ListBlock>
+          {tasks.map((t) => (
+            <View key={t.id} style={styles.task}>
+              <View style={{ flex: 1 }}>
+                <Txt variant="label">{t.command}</Txt>
+                <Txt variant="mono" style={{ marginTop: 4 }}>
+                  {`${(SOURCE_LABEL[t.source] ?? t.source).toUpperCase()} · ${new Date(t.startedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`}
+                </Txt>
+                {t.status ? (
+                  <Txt variant="meta" numberOfLines={2} style={{ marginTop: 4 }}>
+                    {t.status}
+                  </Txt>
+                ) : null}
               </View>
-            ))}
-            <TextInput style={local.input} value={schedCommand} onChangeText={setSchedCommand}
-              placeholder="Task, e.g. turn on dark theme" placeholderTextColor="#8a8fa3" />
-            <TextInput style={local.input} value={schedTime} onChangeText={setSchedTime}
-              placeholder="Time, e.g. 21:30" placeholderTextColor="#8a8fa3" keyboardType="numbers-and-punctuation" />
-            <ToggleSettingsRow title="Every day" description={daily ? "Repeats daily" : "Runs once"}
-              value={daily} onToggle={() => setDaily(!daily)} />
-            <SoftTouchableOpacity onPress={addSchedule} style={local.button}>
-              <Text style={local.buttonText}>Add schedule</Text>
-            </SoftTouchableOpacity>
-          </View>
-
-          <Text style={styles.settingsSectionLabel}>RECENT TASKS</Text>
-          <View style={[styles.settingsCard, local.form]}>
-            {tasks.length === 0 ? <Text style={local.rowSub}>Nothing yet.</Text> : null}
-            {tasks.map((t) => (
-              <View key={t.id} style={local.row}>
-                <View style={{ flex: 1 }}>
-                  <Text style={local.rowTitle}>{t.command}</Text>
-                  <Text style={local.rowSub}>
-                    {`${SOURCE_LABEL[t.source] ?? t.source} · ${new Date(t.startedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`}
-                  </Text>
-                  <Text style={local.rowSub} numberOfLines={2}>{t.status}</Text>
-                </View>
-                <Text style={[local.badge, t.state === "done" ? local.done : t.state === "failed" ? local.failed : t.state === "waiting" ? local.waiting : local.running]}>
-                  {STATE_LABEL[t.state] ?? t.state}
-                </Text>
-              </View>
-            ))}
-          </View>
-        </ScrollView>
-      </SafeAreaView>
-    </LinearGradient>
+              <Txt style={[styles.state, { color: STATE_COLOR[t.state] || colors.text2 }]}>{STATE_LABEL[t.state] ?? t.state}</Txt>
+            </View>
+          ))}
+        </ListBlock>
+      )}
+    </Screen>
   );
 }
 
-const local = StyleSheet.create({
-  form: { padding: 14, gap: 10 },
+const styles = StyleSheet.create({
   input: {
-    borderWidth: 1, borderColor: "#d5dbea", borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10,
-    fontSize: 15, color: "#111827", backgroundColor: "#ffffff",
+    height: 48,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.lineStrong,
+    backgroundColor: colors.bg,
+    paddingHorizontal: 14,
+    fontFamily: fonts.regular,
+    fontSize: 15,
+    color: colors.text,
   },
-  button: { backgroundColor: "#111827", borderRadius: 12, paddingVertical: 12, alignItems: "center" },
-  buttonText: { color: "#ffffff", fontSize: 15, fontWeight: "600" },
-  start: { backgroundColor: "#0A84FF", paddingVertical: 16, borderRadius: 16, marginBottom: 12 },
-  row: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 6 },
-  rowTitle: { fontSize: 15, color: "#111827", fontWeight: "600" },
-  rowSub: { fontSize: 13, color: "#5b6275", marginTop: 2 },
-  remove: { paddingHorizontal: 10, paddingVertical: 6 },
-  removeText: { color: "#b42318", fontSize: 14, fontWeight: "600" },
-  badge: { fontSize: 12, fontWeight: "700", paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, overflow: "hidden" },
-  done: { backgroundColor: "#dcfce7", color: "#166534" },
-  failed: { backgroundColor: "#fee2e2", color: "#991b1b" },
-  running: { backgroundColor: "#e0e7ff", color: "#3730a3" },
-  waiting: { backgroundColor: "#fef3c7", color: "#92400e" },
-  error: { color: "#b42318", fontSize: 14, marginTop: 8, marginHorizontal: 4 },
+  item: { flexDirection: "row", alignItems: "center", gap: 10 },
+  task: { flexDirection: "row", alignItems: "flex-start", gap: 12, padding: 16 },
+  state: { fontFamily: fonts.semibold, fontSize: 12.5 },
 });

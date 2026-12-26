@@ -1,7 +1,6 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { API_BASE_URL } from "../api.config";
-import { isSupabaseConfigured, supabase } from "../lib/supabaseClient";
+import { authStorage, isSupabaseConfigured, supabase } from "../lib/supabaseClient";
 import { signInWithGoogle as runGoogleSignIn } from "./googleAuth";
 
 const AuthContext = createContext(null);
@@ -23,7 +22,7 @@ async function post(path, body) {
 // TEMPORARY, dev-only: lets the login screen be skipped while Google sign-in end-to-end
 // is inconvenient to repeat during testing. No real session is created, so nothing that
 // calls the backend (word usage, translations, payments) will work while this is active.
-// Remove bypassLoginForTesting and its usage in AuthScreen.js once no longer needed.
+// Remove bypassLoginForTesting and its usage in WelcomeScreen.js once no longer needed.
 export function AuthProvider({ children }) {
   const [session, setSession] = useState(null);
   const [loading, setLoading] = useState(process.env.EXPO_PUBLIC_DEV_BYPASS !== "1"); // bypass: no session to wait for
@@ -43,7 +42,7 @@ export function AuthProvider({ children }) {
       // The renewal failed for want of a network, not because the login is gone: stay signed in
       // with the stored session; auto-refresh renews it once the network is back.
       if (!next && error?.name === "AuthRetryableFetchError") {
-        const stored = await AsyncStorage.getItem(supabase.auth.storageKey).catch(() => null);
+        const stored = await authStorage.getItem(supabase.auth.storageKey).catch(() => null);
         next = stored ? JSON.parse(stored) : null;
       }
       if (mounted) {
@@ -93,7 +92,7 @@ export function AuthProvider({ children }) {
 
   const signOut = useCallback(async () => {
     setDevBypass(false);
-    await supabase.auth.signOut().catch(() => {});
+    await supabase?.auth.signOut().catch(() => {});
   }, []);
 
   const deleteAccount = useCallback(async () => {
