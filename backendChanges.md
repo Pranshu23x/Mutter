@@ -95,7 +95,38 @@ Restart the server after editing `.env` (keys are loaded once at startup, per pr
 process — fine for a single server instance; if this ever runs multiple instances/PM2
 cluster workers, each would rotate independently rather than sharing state.
 
+## 5. Redesign branch (`redesign/yaps-ui-sqlite`, Dec 2026)
+
+For the new phone app (on-phone SQLite history, retry any dictation, "Writes in" language).
+**Not deployed yet** — the Worker must be deployed from the owner's Cloudflare account
+(`npx wrangler deploy`) before the new app's language choice and older-history import work.
+
+- **Output language** (`services/persona.js`): new `rewrite(transcript, { style, feel, outputLanguage })`
+  runs the existing cleanup, then — only when a language other than English is picked —
+  a translate step using OpenWhispr's translation prompt. 25 codes (`OUTPUT_LANGUAGES`);
+  Hinglish is written in Roman letters only, Indian languages in their own script. If the
+  model's reply is empty or runaway-long, the cleaned text is kept. Used by both
+  `/api/speech-to-text-translate` (`output` form field) and the streaming socket
+  (`output` query param); both return `outputLanguage`.
+- **Cleanup prompt**: self-correction and spoken-punctuation rules taken from OpenWhispr
+  ("no wait", "scratch that", "actually" only when it corrects; "period", "new line").
+- **`language_code`** is now the output language (`en`, `hi`, `hinglish`, …) instead of the
+  hard-coded `hi-IN`. The app maps old `xx-IN` rows to English.
+- **`GET /api/translations`**: `?limit=` (default 50, max 500) and `?before=<ISO time>` so
+  the app can page through every older dictation once and keep it on the phone.
+- **`GET /api/translations/:id/audio`**: returns `{ url }`, a 10-minute signed link to that
+  dictation's saved recording (bucket `audio-recordings`), or 404 when none was saved.
+  Lets the app replay or retry a dictation it never had locally.
+- Upload limit 10 MB → 25 MB (a 10-minute 16 kHz WAV is about 19 MB), so long dictations
+  with pauses aren't rejected.
+
 ## Non-code / external setup still required
+
+- **Deploy the Worker** (section 5) from the owner's Cloudflare account.
+- **CI keys for the phone build**: the fork's `Android build` workflow reads
+  `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` from repository secrets
+  (and `EXPO_PUBLIC_API_BASE_URL` from a variable, default the workers.dev URL). Without
+  them the APK opens a "This build can't sign in" screen.
 
 - **Supabase anon (public) key**: does not exist anywhere in this repo today (only the
   service-role `SUPABASE_SECRET_KEY` is used server-side). The mobile app needs the
