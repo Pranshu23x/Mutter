@@ -300,6 +300,27 @@ index 0000000..106ee1c
 +        }
 +    }
 +}
+diff --git a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/BubbleTiming.kt b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/BubbleTiming.kt
+new file mode 100644
+index 0000000..d47eeeb
+--- /dev/null
++++ b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/BubbleTiming.kt
+@@ -0,0 +1,15 @@
++package com.rnfloatingbubble
++
++import android.os.SystemClock
++import android.util.Log
++
++/**
++ * Timing log for the bubble's show/hide path, off by default. Turn it on with
++ * `adb shell setprop log.tag.MutterTiming DEBUG` (and back off with `INFO`).
++ */
++internal object BubbleTiming {
++    private const val TAG = "MutterTiming"
++    fun log(message: () -> String) {
++        if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, "t=${SystemClock.uptimeMillis()} ${message()}")
++    }
++}
 diff --git a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleModule.kt b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleModule.kt
 index 39c15a4..a2a47df 100644
 --- a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleModule.kt
@@ -561,7 +582,7 @@ index 39c15a4..a2a47df 100644
      private fun isBubbleServiceRunning(): Boolean {
          val manager = reactContext.getSystemService(Context.ACTIVITY_SERVICE)
 diff --git a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleService.kt b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleService.kt
-index 856d4d7..aacd312 100644
+index 856d4d7..21cca6e 100644
 --- a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleService.kt
 +++ b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleService.kt
 @@ -1,51 +1,89 @@
@@ -665,7 +686,7 @@ index 856d4d7..aacd312 100644
      // -------------------------------------------------------------------------
      // Companion / constants
      // -------------------------------------------------------------------------
-@@ -56,11 +94,231 @@ class FloatingBubbleService : Service() {
+@@ -56,11 +94,236 @@ class FloatingBubbleService : Service() {
          const val EXTRA_ICON              = "icon"
          const val EXTRA_INITIAL_X         = "initialX"
          const val EXTRA_INITIAL_Y         = "initialY"
@@ -725,6 +746,8 @@ index 856d4d7..aacd312 100644
 +        @Volatile private var hiddenByTimeout = false
 +        // True while listening/processing: the keyboard closing mid-dictation must not kill it.
 +        @Volatile private var dictating = false
++        /** startForegroundService() was called and onCreate() hasn't run yet. */
++        @Volatile private var startPending = false
 +
 +        // Bubble visual design: squircle idle glyph, three-shape row while listening/
 +        // processing (cancel circle / waveform pill / finish circle) instead of one
@@ -853,6 +876,7 @@ index 856d4d7..aacd312 100644
 +            }
 +
 +            try {
++                startPending = true
 +                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
 +                    context.startForegroundService(intent)
 +                } else {
@@ -889,15 +913,17 @@ index 856d4d7..aacd312 100644
 +            val running = instance
 +            if (running != null && running.bubbleView != null) {
 +                onMain { running.conceal() }
-+            } else {
-+                // A start may still be on its way; make sure it doesn't show without a keyboard.
++            } else if (running != null || startPending) {
++                // A start is still on its way; make sure it doesn't show without a keyboard.
++                // (Not on every keyboard-less event: most come while nothing is running.)
++                startPending = false
 +                context.stopService(Intent(context, FloatingBubbleService::class.java))
 +            }
 +        }
      }
  
      // -------------------------------------------------------------------------
-@@ -68,15 +326,64 @@ class FloatingBubbleService : Service() {
+@@ -68,15 +331,64 @@ class FloatingBubbleService : Service() {
      // -------------------------------------------------------------------------
  
      private var windowManager: WindowManager?       = null
@@ -964,11 +990,12 @@ index 856d4d7..aacd312 100644
  
      // -------------------------------------------------------------------------
      // Service lifecycle
-@@ -86,28 +393,56 @@ class FloatingBubbleService : Service() {
+@@ -86,28 +398,57 @@ class FloatingBubbleService : Service() {
  
      override fun onCreate() {
          super.onCreate()
 +        instance = this
++        startPending = false
          createNotificationChannel()
      }
  
@@ -1024,7 +1051,7 @@ index 856d4d7..aacd312 100644
          removeBubble()
      }
  
-@@ -118,13 +453,108 @@ class FloatingBubbleService : Service() {
+@@ -118,13 +459,108 @@ class FloatingBubbleService : Service() {
      private fun setupBubble() {
          windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
  
@@ -1138,7 +1165,7 @@ index 856d4d7..aacd312 100644
  
          val windowType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
              WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-@@ -132,107 +562,955 @@ class FloatingBubbleService : Service() {
+@@ -132,107 +568,963 @@ class FloatingBubbleService : Service() {
              @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
  
          params = WindowManager.LayoutParams(
@@ -1653,6 +1680,7 @@ index 856d4d7..aacd312 100644
 +        val view = bubbleView ?: return
 +        if (concealed || bubbleMode != BubbleMode.IDLE) return
 +        concealed = true
++        BubbleTiming.log { "conceal" }
 +        snapAnimator?.cancel()
 +        hidePauseTarget()
 +        view.animate().cancel()
@@ -1670,6 +1698,13 @@ index 856d4d7..aacd312 100644
 +        val view = bubbleView ?: return
 +        if (!concealed) return
 +        concealed = false
++        BubbleTiming.log { "reveal" }
++        view.viewTreeObserver.addOnDrawListener(object : ViewTreeObserver.OnDrawListener {
++            override fun onDraw() {
++                BubbleTiming.log { "reveal drawn" }
++                mainHandler.post { runCatching { view.viewTreeObserver.removeOnDrawListener(this) } }
++            }
++        })
 +        params?.let { it.flags = it.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv() }
 +        safeUpdateLayout()
 +        view.animate().cancel()
@@ -2152,7 +2187,7 @@ index 856d4d7..aacd312 100644
  
      private fun attachTouchListener() {
          var downParamsX = 0
-@@ -240,34 +1518,120 @@ class FloatingBubbleService : Service() {
+@@ -240,34 +1532,120 @@ class FloatingBubbleService : Service() {
          var downRawX    = 0f
          var downRawY    = 0f
          var isDragging  = false
@@ -2278,7 +2313,7 @@ index 856d4d7..aacd312 100644
                      true
                  }
  
-@@ -276,50 +1640,187 @@ class FloatingBubbleService : Service() {
+@@ -276,50 +1654,187 @@ class FloatingBubbleService : Service() {
          }
      }
  
@@ -2492,7 +2527,7 @@ index 856d4d7..aacd312 100644
      // -------------------------------------------------------------------------
      // Notification (required for foreground service)
      // -------------------------------------------------------------------------
-@@ -360,46 +1861,131 @@ class FloatingBubbleService : Service() {
+@@ -360,46 +1875,131 @@ class FloatingBubbleService : Service() {
      // Generic helpers
      // -------------------------------------------------------------------------
  
@@ -2658,10 +2693,10 @@ index 856d4d7..aacd312 100644
  }
 diff --git a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/MutterTextInputAccessibilityService.kt b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/MutterTextInputAccessibilityService.kt
 new file mode 100644
-index 0000000..81b14d0
+index 0000000..4ff4190
 --- /dev/null
 +++ b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/MutterTextInputAccessibilityService.kt
-@@ -0,0 +1,198 @@
+@@ -0,0 +1,299 @@
 +package com.rnfloatingbubble
 +
 +import android.accessibilityservice.AccessibilityService
@@ -2672,10 +2707,13 @@ index 0000000..81b14d0
 +import android.content.Context
 +import android.content.Intent
 +import android.content.IntentFilter
++import android.graphics.Rect
 +import android.os.Build
 +import android.os.Bundle
 +import android.os.Handler
 +import android.os.Looper
++import android.os.SystemClock
++import android.provider.Settings
 +import android.view.accessibility.AccessibilityEvent
 +import android.view.accessibility.AccessibilityNodeInfo
 +import android.view.accessibility.AccessibilityWindowInfo
@@ -2806,11 +2844,12 @@ index 0000000..81b14d0
 +        }
 +        serviceInfo = serviceInfo.apply {
 +            eventTypes = AccessibilityEvent.TYPE_VIEW_FOCUSED or
++                    AccessibilityEvent.TYPE_VIEW_CLICKED or // a tap on an already-focused text box
 +                    AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
 +                    AccessibilityEvent.TYPE_WINDOWS_CHANGED // keyboard opening/closing
 +            feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
-+            // Short, so the bubble appears as the keyboard opens (100 ms batching made it feel late).
-+            notificationTimeout = 30
++            // No batching: the keyboard's own "shown" event must reach us the moment it fires.
++            notificationTimeout = 0
 +            flags = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
 +        }
 +    }
@@ -2818,9 +2857,35 @@ index 0000000..81b14d0
 +    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
 +        if (event == null) return
 +
++        BubbleTiming.log { "a11y event ${AccessibilityEvent.eventTypeToString(event.eventType)} ${event.packageName}/${event.className} eventTime=${event.eventTime}" }
++        val now = SystemClock.uptimeMillis()
 +        when (event.eventType) {
-+            AccessibilityEvent.TYPE_VIEW_FOCUSED,
-+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
++            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
++                if (isKeyboardShowing(event)) {
++                    keyboardShownAt = now
++                    keyboardClosing = false
++                } else if (event.packageName?.toString() != packageName) {
++                    screenChangedAt = now
++                }
++                syncFocusedInput()
++            }
++            // The user tapping a text box: the keyboard is coming. These events arrive at once,
++            // while the keyboard's own event is held back by Android until its window is listed
++            // (~180 ms later), so the bubble shows on the tap.
++            AccessibilityEvent.TYPE_VIEW_CLICKED -> if (isTextBox(event)) {
++                fieldTappedAt = now
++                keyboardClosing = false
++                syncFocusedInput()
++            }
++            AccessibilityEvent.TYPE_VIEW_FOCUSED -> {
++                // Focus that comes with a screen opening is the app's own (e.g. Messages focuses
++                // the reply box without a keyboard), so only a later focus counts as a tap.
++                if (isTextBox(event) && now - screenChangedAt > SCREEN_OPEN_FOCUS_MS) {
++                    fieldTappedAt = now
++                    keyboardClosing = false
++                }
++                syncFocusedInput()
++            }
 +            AccessibilityEvent.TYPE_WINDOWS_CHANGED -> syncFocusedInput()
 +        }
 +    }
@@ -2838,28 +2903,99 @@ index 0000000..81b14d0
 +    }
 +
 +    private val hideBubble = Runnable { FloatingBubbleService.hideForTextInput(this) }
++    private val resync = Runnable { syncFocusedInput() }
++
++    /**
++     * When the keyboard opens, the keyboard app's own window (InputMethodService's
++     * SoftInputWindow) announces itself 30-60 ms after the tap, as it starts sliding in. The
++     * accessibility window list only lists the keyboard later, so the bubble waited for that.
++     */
++    private var keyboardShownAt = 0L
++
++    private fun isKeyboardShowing(event: AccessibilityEvent): Boolean {
++        val cls = event.className?.toString().orEmpty()
++        if (cls == "android.inputmethodservice.SoftInputWindow") return true
++        val pkg = event.packageName?.toString() ?: return false
++        val ime = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
++            ?.substringBefore('/')
++        return pkg == ime && !cls.endsWith("Activity") // the keyboard's window, not its settings screen
++    }
++
++    private fun isTextBox(event: AccessibilityEvent): Boolean {
++        val cls = event.className?.toString() ?: return false
++        // EditText covers platform, AppCompat/Material, Compose and WebView text boxes.
++        return cls.endsWith("EditText") || cls.endsWith("AutoCompleteTextView")
++    }
++
++    /** When a text box was tapped / the screen last changed (uptime ms). */
++    private var fieldTappedAt = 0L
++    private var screenChangedAt = 0L
++
++    /** The keyboard window's last listed bounds, and whether it is sliding away. */
++    private var lastKeyboardBounds: Rect? = null
++    private var keyboardClosing = false
 +
 +    private fun syncFocusedInput() {
-+        // Keyboard first: when it is closed (most events) that one lookup settles it.
-+        val keyboardUp = windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
++        mainHandler.removeCallbacks(resync)
++        val now = SystemClock.uptimeMillis()
++
++        // The window list follows the keyboard as it slides (its bounds move, same size). Moving
++        // down as a whole means it is closing: leave on that first step, not when it is gone.
++        val bounds = windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
++            ?.let { window -> Rect().also { window.getBoundsInScreen(it) } }
++        val previous = lastKeyboardBounds
++        lastKeyboardBounds = bounds
++        if (bounds == null) {
++            keyboardClosing = false
++        } else if (previous != null && bounds.width() == previous.width() && bounds.height() == previous.height()) {
++            if (bounds.top > previous.top) keyboardClosing = true      // sliding down: closing
++            else if (bounds.top < previous.top) keyboardClosing = false // sliding up: opening again
++        }
++
++        // Signals that arrive before the window list catches up, trusted for a moment.
++        val sinceShown = now - keyboardShownAt
++        val sinceTap = now - fieldTappedAt
++        val announced = sinceShown < KEYBOARD_LIST_CATCH_UP_MS
++        val tapped = sinceTap < FIELD_TAP_GRACE_MS
++        val recheckIn = maxOf(
++            if (announced) KEYBOARD_LIST_CATCH_UP_MS - sinceShown else 0L,
++            if (tapped) FIELD_TAP_GRACE_MS - sinceTap else 0L,
++        )
++        if (recheckIn > 0) mainHandler.postDelayed(resync, recheckIn)
++
++        val keyboardUp = !keyboardClosing && (bounds != null || announced || tapped)
++        mainHandler.removeCallbacks(hideBubble)
++        if (!keyboardUp) {
++            BubbleTiming.log { "sync: keyboard ${if (keyboardClosing) "closing" else "down"} -> hide" }
++            FloatingBubbleService.hideForTextInput(this)
++            return
++        }
 +        // Many apps keep a field focused after the keyboard closes (chat boxes, search
 +        // bars), so "focused + editable" alone left the bubble up while just reading.
 +        // findFocus() on the service searches every window in one call (no root lookup first).
-+        val typing = keyboardUp && findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.let { node ->
-+            val editable = node.isEditable
++        val editable = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.let { node ->
++            val result = node.isEditable
 +            node.recycle()
-+            editable
++            result
 +        } == true
-+        mainHandler.removeCallbacks(hideBubble)
-+        if (typing) {
++        BubbleTiming.log { "sync: keyboardUp listed=${bounds != null} announced=$announced tapped=$tapped editable=$editable" }
++        if (editable) {
 +            FloatingBubbleService.showForTextInput(this)
 +        } else {
-+            // The keyboard drops for a moment when switching fields/apps; don't flicker, but
-+            // keep it short so the bubble leaves with the keyboard (Wispr hides it with it).
-+            mainHandler.postDelayed(hideBubble, 150L)
++            // Keyboard up but focus moving between views: give it a moment before hiding.
++            mainHandler.postDelayed(hideBubble, FOCUS_SETTLE_MS)
 +        }
 +    }
 +}
++
++/** How long the keyboard's own "shown" event is trusted while the window list catches up. */
++private const val KEYBOARD_LIST_CATCH_UP_MS = 600L
++/** Keyboard up but no editable focus yet (focus moving between views): wait this long. */
++private const val FOCUS_SETTLE_MS = 100L
++/** After a tap on a text box, how long the bubble waits for the keyboard before leaving. */
++private const val FIELD_TAP_GRACE_MS = 600L
++/** A text box focused this soon after a screen opened was focused by the app, not a tap. */
++private const val SCREEN_OPEN_FOCUS_MS = 700L
 diff --git a/node_modules/@increase21/rn-floating-bubble/android/src/main/res/values/strings.xml b/node_modules/@increase21/rn-floating-bubble/android/src/main/res/values/strings.xml
 index 5d3adb3..dd378b7 100644
 --- a/node_modules/@increase21/rn-floating-bubble/android/src/main/res/values/strings.xml
@@ -2872,17 +3008,17 @@ index 5d3adb3..dd378b7 100644
  </resources>
 diff --git a/node_modules/@increase21/rn-floating-bubble/android/src/main/res/xml/mutter_text_input_accessibility_service.xml b/node_modules/@increase21/rn-floating-bubble/android/src/main/res/xml/mutter_text_input_accessibility_service.xml
 new file mode 100644
-index 0000000..74a02b2
+index 0000000..0ba2404
 --- /dev/null
 +++ b/node_modules/@increase21/rn-floating-bubble/android/src/main/res/xml/mutter_text_input_accessibility_service.xml
 @@ -0,0 +1,8 @@
 +<?xml version="1.0" encoding="utf-8"?>
 +<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-+    android:accessibilityEventTypes="typeViewFocused|typeWindowStateChanged|typeWindowsChanged"
++    android:accessibilityEventTypes="typeViewFocused|typeViewClicked|typeWindowStateChanged|typeWindowsChanged"
 +    android:accessibilityFeedbackType="feedbackGeneric"
 +    android:canRetrieveWindowContent="true"
 +    android:description="@string/mutter_text_input_accessibility_description"
-+    android:notificationTimeout="30"
++    android:notificationTimeout="0"
 +    android:accessibilityFlags="flagRetrieveInteractiveWindows" />
 diff --git a/node_modules/@increase21/rn-floating-bubble/lib/index.d.ts b/node_modules/@increase21/rn-floating-bubble/lib/index.d.ts
 index 03f5eba..326515c 100644
