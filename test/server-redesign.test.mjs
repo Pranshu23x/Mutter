@@ -312,3 +312,109 @@ test("upload rejects an unknown style", async () => {
   const res = await phoneUpload({ persona: "Poetry", output: "fr" });
   assert.equal(res.status, 400);
 });
+
+// ---- Claude through the owner's claude-max-api-proxy (CLAUDE_RELAY_URL), Groq as fallback
+import http from "node:http";
+let relayRequests = [];
+let relayHandler = (_body, res) => res.end(JSON.stringify({ choices: [{ message: { content: "From Claude." } }] }));
+const relay = http.createServer((req, res) => {
+  let raw = "";
+  req.on("data", (c) => (raw += c));
+  req.on("end", () => {
+    const body = JSON.parse(raw || "{}");
+    relayRequests.push({ path: req.url, auth: req.headers.authorization, body });
+    res.setHeader("Content-Type", "application/json");
+    relayHandler(body, res);
+  });
+});
+await new Promise((r) => relay.listen(0, "127.0.0.1", r));
+test.after(() => relay.close());
+const withRelay = async (fn) => {
+  process.env.CLAUDE_RELAY_URL = `http://127.0.0.1:${relay.address().port}/`;
+  process.env.CLAUDE_RELAY_TOKEN = "relay-secret";
+  process.env.CLAUDE_TIMEOUT_MS = "300";
+  try { return await fn(); } finally {
+    delete process.env.CLAUDE_RELAY_URL;
+    delete process.env.CLAUDE_RELAY_TOKEN;
+    delete process.env.CLAUDE_TIMEOUT_MS;
+  }
+};
+
+test("Claude relay: the cleanup is written by Claude and Groq is not called", async () => {
+  groqCalls = [];
+  relayRequests = [];
+  relayHandler = (_b, res) => res.end(JSON.stringify({ choices: [{ message: { content: "Can you send me the report by Friday?" } }] }));
+  const out = await withRelay(() => persona.rewrite("can you send me the report by thursday no wait friday"));
+  assert.equal(out, "Can you send me the report by Friday?");
+  assert.equal(groqCalls.length, 0);
+  assert.equal(relayRequests.length, 1);
+  assert.equal(relayRequests[0].path, "/v1/chat/completions");
+  assert.equal(relayRequests[0].auth, "Bearer relay-secret");
+  assert.equal(relayRequests[0].body.model, "claude-sonnet-4");
+  assert.equal(relayRequests[0].body.stream, false);
+  assert.match(relayRequests[0].body.messages[0].content, /transcript cleanup engine/);
+});
+
+test("Claude relay: an error or an empty reply falls back to Groq", async () => {
+  for (const handler of [
+    (_b, res) => { res.statusCode = 500; res.end("{}"); },
+    (_b, res) => res.end(JSON.stringify({ choices: [{ message: { content: "  " } }] })),
+  ]) {
+    groqCalls = [];
+    relayHandler = handler;
+    groqReply = async () => "Send it by Friday.";
+    assert.equal(await withRelay(() => persona.rewrite("send it by thursday no wait friday")), "Send it by Friday.");
+    assert.equal(groqCalls.length, 1);
+  }
+});
+
+test("Claude relay: no answer in time falls back to Groq", async () => {
+  groqCalls = [];
+  relayHandler = (_b, res) => setTimeout(() => res.end("{}"), 1500);
+  groqReply = async () => "Send it by Friday.";
+  const started = Date.now();
+  assert.equal(await withRelay(() => persona.rewrite("send it by thursday no wait friday")), "Send it by Friday.");
+  assert.ok(Date.now() - started < 1200, "did not wait for the slow relay");
+  assert.equal(groqCalls.length, 1);
+});
+
+test("Claude relay: the phone's upload with output=hi is cleaned and translated by Claude", async () => {
+  groqCalls = [];
+  relayRequests = [];
+  dbResult = () => ({ data: { id: 78 }, error: null });
+  relayHandler = (body, res) => res.end(JSON.stringify({ choices: [{ message: { content:
+    /professional translator/.test(body.messages[0].content) ? "क्या आप शुक्रवार तक रिपोर्ट भेज सकते हैं?" : "Can you send me the report by Friday?" } }] }));
+  const res = await withRelay(() => phoneUpload({ persona: "Work", output: "hi" }));
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  assert.equal(data.parsedOutput, "क्या आप शुक्रवार तक रिपोर्ट भेज सकते हैं?");
+  assert.equal(data.outputLanguage, "hi");
+  assert.equal(relayRequests.length, 2);
+  assert.equal(groqCalls.length, 0);
+});
+
+// Live check against a real proxy (skipped unless asked):
+//   CLAUDE_LIVE_URL=http://127.0.0.1:3456 CLAUDE_LIVE_TOKEN=<proxy API key> npm run test:server
+test("Claude relay LIVE: a real speech upload comes back cleaned and in Hindi", { skip: !process.env.CLAUDE_LIVE_URL }, async () => {
+  groqCalls = [];
+  groqReply = async () => { throw new Error("Groq must not be needed in the live check"); };
+  process.env.CLAUDE_RELAY_URL = process.env.CLAUDE_LIVE_URL;
+  process.env.CLAUDE_RELAY_TOKEN = process.env.CLAUDE_LIVE_TOKEN || "";
+  process.env.CLAUDE_TIMEOUT_MS = "60000";
+  try {
+    sarvamTranscript = "um so can you uh send me the report by thursday no wait friday and also cc rahul thanks";
+    const started = Date.now();
+    const res = await phoneUpload({ persona: "Work", output: "hi" });
+    const data = await res.json();
+    console.log(`  live: ${Date.now() - started} ms\n  heard: ${data.transcript}\n  wrote: ${data.parsedOutput}`);
+    assert.equal(res.status, 200);
+    assert.match(data.parsedOutput, /[ऀ-ॿ]/, "written in Devanagari");
+    assert.doesNotMatch(data.parsedOutput, /गुरुवार/, "the corrected day (Thursday) is gone");
+    assert.equal(groqCalls.length, 0);
+  } finally {
+    delete process.env.CLAUDE_RELAY_URL;
+    delete process.env.CLAUDE_RELAY_TOKEN;
+    delete process.env.CLAUDE_TIMEOUT_MS;
+    sarvamTranscript = "can you send me the report by thursday no wait friday";
+  }
+});

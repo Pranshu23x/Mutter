@@ -13,6 +13,55 @@ const PERSONA_MODEL = process.env.PERSONA_MODEL || "openai/gpt-oss-120b";
 const PERSONA_REASONING = process.env.PERSONA_REASONING || "low";
 const groqClients = new Map();
 
+// ---------------------------------------------------------------- Claude (optional)
+// With CLAUDE_RELAY_URL set, the cleanup and translation are written by Claude through an
+// OpenAI-compatible endpoint: the owner's claude-max-api-proxy reached through a tunnel
+// (scripts/claude-relay.sh), or any other /v1/chat/completions server. Speech-to-text stays
+// with Sarvam (Claude does not take audio). Groq is the automatic fallback: on any error,
+// an empty reply, or no answer within CLAUDE_TIMEOUT_MS, the same request goes to Groq, so
+// a sleeping PC or a dropped tunnel never fails a dictation.
+//   CLAUDE_RELAY_URL    base URL, e.g. https://<tunnel>.trycloudflare.com (no /v1)
+//   CLAUDE_RELAY_TOKEN  sent as "Authorization: Bearer" (the proxy's API_KEYS) and X-Relay-Token
+//   CLAUDE_MODEL        default claude-sonnet-4 (the proxy maps it to the newest Sonnet)
+//   CLAUDE_TIMEOUT_MS   default 6000
+export async function claudeComplete(messages, { temperature = 0.3, maxTokens = 2048 } = {}) {
+    const base = process.env.CLAUDE_RELAY_URL;
+    if (!base) return null;
+    const token = process.env.CLAUDE_RELAY_TOKEN || "";
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), Number(process.env.CLAUDE_TIMEOUT_MS) || 6000);
+    const started = Date.now();
+    try {
+        const response = await fetch(`${base.replace(/\/+$/, "")}/v1/chat/completions`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, "X-Relay-Token": token },
+            body: JSON.stringify({
+                model: process.env.CLAUDE_MODEL || "claude-sonnet-4",
+                messages,
+                temperature,
+                max_tokens: maxTokens,
+                stream: false,
+            }),
+            signal: controller.signal,
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const body = await response.json();
+        const text = body?.choices?.[0]?.message?.content;
+        if (typeof text !== "string" || !text.trim()) throw new Error("empty reply");
+        console.log(`[claude] ok in ${Date.now() - started} ms`);
+        return text;
+    } catch (error) {
+        const reason = error?.name === "AbortError" ? "timed out" : error?.message;
+        console.warn(`[claude] ${reason}; using Groq`);
+        return null;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+// The reply in the shape the Groq SDK returns, so both paths are read the same way.
+const asCompletion = (content) => ({ choices: [{ message: { content } }] });
+
 function clientFor(apiKey) {
     if (!groqClients.has(apiKey)) {
         // Each Groq key has its own rate limit (verified). The SDK's built-in retries
@@ -188,11 +237,13 @@ export async function persona(text, style = "Work", feel) {
     const { masked, restoreMap } = maskProfanity(text);
     const fullPrompt = restoreMap.length ? `${systemStyle} ${NO_CENSOR_RULE}` : systemStyle;
 
-    const chatCompletion = await groqKeys.run((apiKey) => clientFor(apiKey).chat.completions.create({
-        messages: [
-            { role: "system", content: fullPrompt },
-            { role: "user", content: wrapTranscript(masked) },
-        ],
+    const messages = [
+        { role: "system", content: fullPrompt },
+        { role: "user", content: wrapTranscript(masked) },
+    ];
+    const fromClaude = await claudeComplete(messages, { temperature: 0.3 });
+    const chatCompletion = fromClaude !== null ? asCompletion(fromClaude) : await groqKeys.run((apiKey) => clientFor(apiKey).chat.completions.create({
+        messages,
         model: PERSONA_MODEL,
         temperature: 0.3,
         max_completion_tokens: 2048,
@@ -269,11 +320,13 @@ export async function translateOutput(text, outputLanguage) {
     const code = normalizeOutputLanguage(outputLanguage);
     if (code === "en" || !text || !text.trim()) return text;
     try {
-        const completion = await groqKeys.run((apiKey) => clientFor(apiKey).chat.completions.create({
-            messages: [
-                { role: "system", content: TRANSLATE_PROMPT(OUTPUT_LANGUAGES[code]) },
-                { role: "user", content: `<text>\n${text}\n</text>` },
-            ],
+        const messages = [
+            { role: "system", content: TRANSLATE_PROMPT(OUTPUT_LANGUAGES[code]) },
+            { role: "user", content: `<text>\n${text}\n</text>` },
+        ];
+        const fromClaude = await claudeComplete(messages, { temperature: 0.2 });
+        const completion = fromClaude !== null ? asCompletion(fromClaude) : await groqKeys.run((apiKey) => clientFor(apiKey).chat.completions.create({
+            messages,
             model: PERSONA_MODEL,
             temperature: 0.2,
             max_completion_tokens: 2048,

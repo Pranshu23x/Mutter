@@ -120,6 +120,34 @@ For the new phone app (on-phone SQLite history, retry any dictation, "Writes in"
 - Upload limit 10 MB → 25 MB (a 10-minute 16 kHz WAV is about 19 MB), so long dictations
   with pauses aren't rejected.
 
+## 6. Claude for the rewrite (optional, `CLAUDE_RELAY_URL`, Dec 2026)
+
+- **What**: with `CLAUDE_RELAY_URL` set, the cleanup and the translation (`services/persona.js`,
+  `claudeComplete`) are written by Claude through an OpenAI-style `/v1/chat/completions`
+  endpoint, e.g. the owner's claude-max-api-proxy reached through a tunnel. Speech-to-text
+  stays with Sarvam (Claude does not take audio); both upload and live stream use it.
+- **Fallback**: any error, empty reply or no answer within `CLAUDE_TIMEOUT_MS` (default
+  6000) sends the same request to Groq, so a sleeping PC never fails a dictation.
+- **Settings** (Worker secrets): `CLAUDE_RELAY_URL` (base URL, no `/v1`),
+  `CLAUDE_RELAY_TOKEN` (sent as `Authorization: Bearer` and `X-Relay-Token`),
+  optional `CLAUDE_MODEL` (default `claude-sonnet-4`, which the proxy maps to Sonnet).
+- **Speed** (26 Dec, proxy on a PC): about 2.4 s per Claude call against about 0.4 s
+  for Groq. English output is one call, other languages two (cleanup, then translate).
+- **Start it**: `bash scripts/claude-relay.sh`. It opens a Cloudflare quick tunnel to the
+  proxy and sets the two secrets on mutter-api; Ctrl+C removes the URL (back to Groq).
+  It refuses to run unless the proxy needs a token and its Claude CLI has **tools off**.
+  The stock proxy starts Claude with `--dangerously-skip-permissions`, and dictations are
+  text from app users, so leaving tools on would let a dictation try to run commands on
+  the PC. The script prints the one-line change that turns tools off.
+- **Production**: a Max plan is for personal use. For real users, point
+  `CLAUDE_RELAY_URL` at a server that uses an Anthropic API key; nothing else changes.
+- **Tests**: `npm run test:server` covers Claude used, Claude failing, Claude too slow,
+  and the phone's upload through Claude. A live check against a real proxy:
+  `CLAUDE_LIVE_URL=http://127.0.0.1:3456 CLAUDE_LIVE_TOKEN=<key> npm run test:server`.
+  On 26 Dec it turned "um so can you uh send me the report by thursday no wait friday
+  and also cc rahul thanks" into "क्या आप मुझे शुक्रवार तक रिपोर्ट भेज सकते हैं, और Rahul
+  को भी CC कर सकते हैं? धन्यवाद।".
+
 ## Non-code / external setup still required
 
 - **Deploy the Worker** (section 5) from the owner's Cloudflare account:
