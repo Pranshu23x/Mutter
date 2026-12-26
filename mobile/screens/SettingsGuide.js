@@ -139,7 +139,7 @@ function Control({ control, on }) {
   return null;
 }
 
-const ACCENT = "#5B3A78";
+const ACCENT = "#FF6B1A";
 
 const styles = StyleSheet.create({
   screen: {
@@ -147,7 +147,9 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     paddingHorizontal: 12,
     paddingBottom: 8,
-    backgroundColor: "#f4f1f6",
+    backgroundColor: "#161616",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.08)",
     overflow: "hidden",
   },
   header: {
@@ -155,7 +157,8 @@ const styles = StyleSheet.create({
     lineHeight: HEADER_HEIGHT,
     fontSize: 11,
     fontWeight: "600",
-    color: "#6b6474",
+    color: "#8A8A8A",
+    fontFamily: "GeistMono_500Medium",
   },
   row: {
     height: ROW_HEIGHT,
@@ -166,22 +169,23 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   rowTarget: {
-    backgroundColor: "rgba(91, 58, 120, 0.08)",
+    backgroundColor: "rgba(255,107,26,0.10)",
   },
   rowLabel: {
     flex: 1,
     fontSize: 13,
-    color: "#2a2530",
+    color: "#EDEDED",
+    fontFamily: "Geist_400Regular",
   },
   rowLabelBold: {
-    fontWeight: "700",
+    fontFamily: "Geist_600SemiBold",
   },
   track: {
     width: 30,
     height: 18,
     borderRadius: 9,
     padding: 2,
-    backgroundColor: "#c9c3cf",
+    backgroundColor: "#333333",
     overflow: "hidden",
   },
   trackOn: {
@@ -198,7 +202,7 @@ const styles = StyleSheet.create({
     height: 16,
     borderRadius: 8,
     borderWidth: 2,
-    borderColor: "#8a8392",
+    borderColor: "#5A5A5A",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -225,7 +229,7 @@ const styles = StyleSheet.create({
     width: 22,
     height: 22,
     borderRadius: 11,
-    backgroundColor: "rgba(30, 27, 36, 0.35)",
+    backgroundColor: "rgba(255, 255, 255, 0.18)",
     borderWidth: 2,
     borderColor: "rgba(255, 255, 255, 0.9)",
   },

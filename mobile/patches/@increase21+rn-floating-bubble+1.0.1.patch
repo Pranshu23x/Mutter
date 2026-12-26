@@ -300,8 +300,29 @@ index 0000000..106ee1c
 +        }
 +    }
 +}
+diff --git a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/BubbleTiming.kt b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/BubbleTiming.kt
+new file mode 100644
+index 0000000..d47eeeb
+--- /dev/null
++++ b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/BubbleTiming.kt
+@@ -0,0 +1,15 @@
++package com.rnfloatingbubble
++
++import android.os.SystemClock
++import android.util.Log
++
++/**
++ * Timing log for the bubble's show/hide path, off by default. Turn it on with
++ * `adb shell setprop log.tag.MutterTiming DEBUG` (and back off with `INFO`).
++ */
++internal object BubbleTiming {
++    private const val TAG = "MutterTiming"
++    fun log(message: () -> String) {
++        if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, "t=${SystemClock.uptimeMillis()} ${message()}")
++    }
++}
 diff --git a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleModule.kt b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleModule.kt
-index 39c15a4..c2429db 100644
+index 39c15a4..f3616ac 100644
 --- a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleModule.kt
 +++ b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleModule.kt
 @@ -1,10 +1,12 @@
@@ -381,13 +402,30 @@ index 39c15a4..c2429db 100644
      @ReactMethod
      fun hide(promise: Promise) {
          reactContext.stopService(
-@@ -99,6 +137,82 @@ class FloatingBubbleModule(
+@@ -91,7 +129,8 @@ class FloatingBubbleModule(
+ 
+     @ReactMethod
+     fun isShowing(promise: Promise) {
+-        promise.resolve(isBubbleServiceRunning())
++        // The service stays alive (hidden) while the keyboard is closed, so ask the bubble itself.
++        promise.resolve(FloatingBubbleService.isVisible)
+     }
+ 
+     @ReactMethod
+@@ -99,6 +138,102 @@ class FloatingBubbleModule(
          promise.resolve(hasOverlayPermission())
      }
  
 +    @ReactMethod
 +    fun configureVoiceSession(baseUrl: String, token: String, persona: String, promise: Promise) {
 +        FloatingBubbleService.saveVoiceConfiguration(reactContext, baseUrl, token, persona)
++        promise.resolve(null)
++    }
++
++    /** Language the bubble's text is written in: "en" (default), "hi", "hinglish", "es", ... */
++    @ReactMethod
++    fun setOutputLanguage(code: String, promise: Promise) {
++        FloatingBubbleService.saveOutputLanguage(reactContext, code)
 +        promise.resolve(null)
 +    }
 +
@@ -404,10 +442,23 @@ index 39c15a4..c2429db 100644
 +        }
 +    }
 +
++    /** [source] is where the task came from, shown in the agent's task list ("app", "history"). */
 +    @ReactMethod
-+    fun agentRun(command: String, promise: Promise) {
++    fun agentRun(command: String, source: String, promise: Promise) {
 +        promise.resolve(FloatingBubbleService.sendToAgent(reactContext, "RUN",
-+            Bundle().apply { putString("command", command); putString("source", "app") }))
++            Bundle().apply { putString("command", command); putString("source", source.ifBlank { "app" }) }))
++    }
++
++    /** The "Do it" chip beside the bubble after each dictation (hands it to the agent instead). */
++    @ReactMethod
++    fun setAgentOffer(on: Boolean, promise: Promise) {
++        FloatingBubbleService.setAgentOffer(reactContext, on)
++        promise.resolve(null)
++    }
++
++    @ReactMethod
++    fun isAgentOfferOn(promise: Promise) {
++        promise.resolve(FloatingBubbleService.isAgentOfferOn(reactContext))
 +    }
 +
 +    @ReactMethod
@@ -464,7 +515,7 @@ index 39c15a4..c2429db 100644
      /**
       * Opens the system "Display over other apps" settings page.
       *
-@@ -114,14 +228,17 @@ class FloatingBubbleModule(
+@@ -114,14 +249,17 @@ class FloatingBubbleModule(
          }
  
          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -483,7 +534,7 @@ index 39c15a4..c2429db 100644
                  ?: run {
                      pendingPermissionPromise = null
                      promise.reject("NO_ACTIVITY", "No current activity found.")
-@@ -150,16 +267,59 @@ class FloatingBubbleModule(
+@@ -150,16 +288,59 @@ class FloatingBubbleModule(
          reactContext.removeLifecycleEventListener(this)
      }
  
@@ -544,10 +595,10 @@ index 39c15a4..c2429db 100644
      private fun isBubbleServiceRunning(): Boolean {
          val manager = reactContext.getSystemService(Context.ACTIVITY_SERVICE)
 diff --git a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleService.kt b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleService.kt
-index 856d4d7..56c61f4 100644
+index 856d4d7..1dd23a6 100644
 --- a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleService.kt
 +++ b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleService.kt
-@@ -1,34 +1,66 @@
+@@ -1,51 +1,89 @@
  package com.rnfloatingbubble
  
 +import android.Manifest
@@ -589,6 +640,7 @@ index 856d4d7..56c61f4 100644
  import android.view.Gravity
  import android.view.MotionEvent
  import android.view.View
++import android.view.ViewTreeObserver
 +import android.view.ViewGroup
  import android.view.WindowManager
  import android.view.animation.OvershootInterpolator
@@ -618,12 +670,19 @@ index 856d4d7..56c61f4 100644
  
  /**
   * Foreground service that renders and manages the floating bubble overlay.
-@@ -37,15 +69,16 @@ import kotlin.math.roundToInt
+  *
+  * The bubble is added to the [WindowManager] so it persists over all
   * other apps.  Touch handling supports:
-  *   - Drag to reposition
-  *   - Spring-snap to the nearest screen edge on release
+- *   - Drag to reposition
+- *   - Spring-snap to the nearest screen edge on release
 - *   - Tap to bring the host app to the foreground
-+ *   - Tap to expand an in-place listening control
++ *   - Drag to reposition; on release it snaps to the nearest side edge (a quick glide)
++ *   - Tap to open the listening control at once (no morph), ✓ to finish, ✕ to cancel
++ *
++ * Like Wispr Flow's bubble, every state change is instant: the window is resized once and
++ * the new shape is shown on the very next frame (no morph or fade). The
++ * service stays alive while the keyboard comes and goes; the bubble is only hidden and
++ * shown again, so it appears the moment a text field is focused.
   *
 - * Icon resolution order (first match wins):
 - *   1. Developer-supplied base64 image  (`icon` option)
@@ -640,7 +699,7 @@ index 856d4d7..56c61f4 100644
      // -------------------------------------------------------------------------
      // Companion / constants
      // -------------------------------------------------------------------------
-@@ -56,11 +89,189 @@ class FloatingBubbleService : Service() {
+@@ -56,11 +94,259 @@ class FloatingBubbleService : Service() {
          const val EXTRA_ICON              = "icon"
          const val EXTRA_INITIAL_X         = "initialX"
          const val EXTRA_INITIAL_Y         = "initialY"
@@ -663,14 +722,28 @@ index 856d4d7..56c61f4 100644
 +        private const val PREF_VOICE_TOKEN = "voiceToken"
 +        /** The server's 30-day dictation-only key, so the bubble still works after the app's login copy expires. */
 +        private const val PREF_DEVICE_TOKEN = "deviceToken"
-+        /** Recordings not yet turned into text, in filesDir: the app lists them for retry. */
++        /** Every recording lands here first (with a <stem>.json result once its text arrives); the app
++         *  moves them into its own history (SQLite + mutter-history/) each time it opens. */
 +        private const val PENDING_DIR = "mutter-pending"
-+        private const val MAX_PENDING = 10
++        /** Only a safety cap for when the app is never opened; the app empties this folder on every launch. */
++        private const val MAX_PENDING = 300
 +        private const val PREF_VOICE_PERSONA = "voicePersona"
++        /** Language the cleaned text is written in ("en" = English, the default). */
++        private const val PREF_VOICE_OUTPUT = "voiceOutput"
 +        private const val PREF_AGENT_PINNED = "agentPinned"
-+        // Dropping the bubble on the target that appears while dragging hides it this long.
++        /** Offer "Do it" (hand the dictation to Mutter Agent) for a few seconds after each dictation lands. */
++        private const val PREF_AGENT_OFFER = "agentOffer"
++        private const val AGENT_OFFER_MS = 5_000L
++        /** "Agent in 3 · Undo" before a dictation runs as a task. */
++        private const val AGENT_UNDO_SECONDS = 3
++        private const val AGENT_DOWNLOAD_URL = "https://mutter-agent.pranshukr006.workers.dev/mutter-agent.apk"
++        private const val CHIP_HEIGHT_DP = 34
++        // Dropping the bubble on the target that appears while dragging hides it this long (Wispr: 10 min).
 +        private const val PREF_PAUSED_UNTIL = "pausedUntil"
-+        private const val PAUSE_MS = 30 * 60 * 1000L
++        private const val PAUSE_MS = 10 * 60 * 1000L
++        /** Where the user last left the bubble (cleared by a snooze, which brings it back to the default spot). */
++        private const val PREF_LAST_X = "lastX"
++        private const val PREF_LAST_Y = "lastY"
 +        // The separately installed agent app; same signing key, so its RUN_AGENT permission is ours too.
 +        const val AGENT_PACKAGE = "com.rewine.mutter.agent"
 +        private const val STREAM_SAMPLE_RATE = 16000
@@ -693,14 +766,19 @@ index 856d4d7..56c61f4 100644
 +        @Volatile private var hiddenByTimeout = false
 +        // True while listening/processing: the keyboard closing mid-dictation must not kill it.
 +        @Volatile private var dictating = false
++        /** startForegroundService() was called and onCreate() hasn't run yet. */
++        @Volatile private var startPending = false
 +
 +        // Bubble visual design: squircle idle glyph, three-shape row while listening/
 +        // processing (cancel circle / waveform pill / finish circle) instead of one
 +        // long overlapping pill.
-+        private const val COLOR_SURFACE  = "#141316"
++        private const val COLOR_SURFACE  = "#111111"
 +        private const val COLOR_INK      = "#FFFFFF"
-+        private const val COLOR_PURPLE   = "#5B3A78"
-+        private const val COLOR_OUTLINE  = "#33FFFFFF"
++        private const val COLOR_ACCENT   = "#FF6B1A"
++        private const val COLOR_ON_ACCENT = "#000000"
++        /** Talking to the agent: a deep orange pill, so it never looks like plain dictation. */
++        private const val COLOR_PURPLE   = "#5A2408"
++        private const val COLOR_OUTLINE  = "#26FFFFFF"
 +        private const val IDLE_SIZE_DP     = 48
 +        private const val IDLE_CORNER_DP   = 24
 +        private const val CIRCLE_SIZE_DP   = 44
@@ -711,12 +789,30 @@ index 856d4d7..56c61f4 100644
 +        private const val PROCESSING_WIDTH_DP = PILL_WIDTH_DP
 +        private const val PROCESSING_HEIGHT_DP = CIRCLE_SIZE_DP
 +
-+        // Motion: one emphasized-decelerate curve for every morph so all transitions
-+        // share the same feel; durations tuned so nothing reads as a hard cut.
-+        private const val EXPAND_MS   = 260L
-+        private const val CONTRACT_MS = 200L
-+        private const val COLLAPSE_MS = 240L
-+        private const val LABEL_FADE_MS = 140L
++        // Motion: shapes switch on the same frame (no morphs, no fades), like Wispr Flow.
++        // Only the edge snap after a drag moves, as a quick glide.
++        private const val SNAP_MS = 160L
++        private const val LABEL_FADE_MS = 120L
++        /** While hidden (keyboard closed) the service stays alive this long, so the next text field shows it at once. */
++        private const val CONCEALED_STOP_MS = 10 * 60 * 1000L
++        /** The snooze target only appears for a deliberate drag, not a quick flick (Wispr). */
++        private const val SNOOZE_TARGET_AFTER_MS = 300L
++
++        /** The running bubble, so the keyboard watcher can show/hide it without restarting the service. */
++        @Volatile private var instance: FloatingBubbleService? = null
++
++        /** True while the bubble is on screen (running and not hidden). */
++        val isVisible: Boolean
++            get() = instance?.let { it.bubbleView != null && !it.concealed } ?: false
++
++        private fun onMain(block: () -> Unit) {
++            if (Looper.myLooper() == Looper.getMainLooper()) block() else Handler(Looper.getMainLooper()).post(block)
++        }
++
++        /** Called by the keyboard watcher when it could not type the text into the field (it is on the clipboard). */
++        fun showInsertFallback() {
++            onMain { instance?.showTransientMessage("Copied · paste it", 5_000L) }
++        }
 +
 +        fun saveConfiguration(
 +            context: Context,
@@ -738,6 +834,12 @@ index 856d4d7..56c61f4 100644
 +                .putFloat(PREF_OPACITY, opacity.toFloat())
 +                .putBoolean(PREF_ENABLED, true)
 +                .remove(PREF_PAUSED_UNTIL) // turning the bubble on in the app ends a pause
++                .apply()
++        }
++
++        fun saveOutputLanguage(context: Context, code: String) {
++            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
++                .putString(PREF_VOICE_OUTPUT, code.ifBlank { "en" })
 +                .apply()
 +        }
 +
@@ -781,6 +883,8 @@ index 856d4d7..56c61f4 100644
 +            if (!prefs.getBoolean(PREF_ENABLED, false)) return
 +            if (hiddenByTimeout) return
 +            if (System.currentTimeMillis() < prefs.getLong(PREF_PAUSED_UNTIL, 0L)) return
++            // Already running (just hidden): show it on this frame, no service start.
++            instance?.let { running -> onMain { running.reveal() }; return }
 +            val intent = Intent(context, FloatingBubbleService::class.java).apply {
 +                putExtra(EXTRA_SIZE, prefs.getInt(PREF_SIZE, 44))
 +                putExtra(EXTRA_COLOR, prefs.getInt(PREF_COLOR, Color.parseColor("#2B1F3A")))
@@ -792,6 +896,7 @@ index 856d4d7..56c61f4 100644
 +            }
 +
 +            try {
++                startPending = true
 +                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
 +                    context.startForegroundService(intent)
 +                } else {
@@ -822,15 +927,39 @@ index 856d4d7..56c61f4 100644
 +        fun isAgentPinned(context: Context): Boolean =
 +            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean(PREF_AGENT_PINNED, false)
 +
++        /** "Do it" after a dictation: on unless turned off on the Agent screen. */
++        fun setAgentOffer(context: Context, on: Boolean) {
++            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putBoolean(PREF_AGENT_OFFER, on).apply()
++        }
++
++        fun isAgentOfferOn(context: Context): Boolean =
++            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean(PREF_AGENT_OFFER, true)
++
++        /** Called by the keyboard watcher once a dictation is typed into the box: offer "Do it" beside the bubble. */
++        fun dictationLanded() {
++            onMain { instance?.offerAgentTask() }
++        }
++
++        private fun agentInstalled(context: Context): Boolean =
++            try { context.packageManager.getPackageInfo(AGENT_PACKAGE, 0); true } catch (_: Exception) { false }
++
 +        fun hideForTextInput(context: Context) {
 +            if (dictating || isAgentPinned(context)) return
 +            hiddenByTimeout = false
-+            context.stopService(Intent(context, FloatingBubbleService::class.java))
++            val running = instance
++            if (running != null && running.bubbleView != null) {
++                onMain { running.conceal() }
++            } else if (running != null || startPending) {
++                // A start is still on its way; make sure it doesn't show without a keyboard.
++                // (Not on every keyboard-less event: most come while nothing is running.)
++                startPending = false
++                context.stopService(Intent(context, FloatingBubbleService::class.java))
++            }
 +        }
      }
  
      // -------------------------------------------------------------------------
-@@ -68,15 +279,60 @@ class FloatingBubbleService : Service() {
+@@ -68,15 +354,64 @@ class FloatingBubbleService : Service() {
      // -------------------------------------------------------------------------
  
      private var windowManager: WindowManager?       = null
@@ -861,7 +990,9 @@ index 856d4d7..56c61f4 100644
 +    private var bubbleOpacity    = 1f
 +    private var bubbleMode       = BubbleMode.IDLE
 +        set(value) { field = value; dictating = value != BubbleMode.IDLE }
-+    private var modeAnimator: ValueAnimator? = null
++    /** Hidden because the keyboard closed; the window stays (untouchable) so showing it again is instant. */
++    private var concealed = false
++    private val stopWhileConcealed = Runnable { if (concealed && bubbleMode == BubbleMode.IDLE) stopSelf() }
 +    private val mainHandler = Handler(Looper.getMainLooper())
 +    private var anchoredToLeft = true
 +    private var idleTimeoutRunnable: Runnable? = null
@@ -885,6 +1016,8 @@ index 856d4d7..56c61f4 100644
 +    @Volatile private var streamBroken = false
 +    /** Server, login and mode of the current dictation, for the upload fallback. */
 +    private var lastStream: Triple<String, String, String>? = null
++    /** Output language of the current dictation (sent with the live stream and the upload fallback). */
++    private var currentOutput = "en"
 +    private val streamHttpClient: OkHttpClient by lazy {
 +        OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS).build()
 +    }
@@ -893,7 +1026,15 @@ index 856d4d7..56c61f4 100644
  
      // -------------------------------------------------------------------------
      // Service lifecycle
-@@ -92,22 +348,45 @@ class FloatingBubbleService : Service() {
+@@ -86,28 +421,57 @@ class FloatingBubbleService : Service() {
+ 
+     override fun onCreate() {
+         super.onCreate()
++        instance = this
++        startPending = false
+         createNotificationChannel()
+     }
+ 
      override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
          intent?.let {
              bubbleSizeDp    = it.getIntExtra(EXTRA_SIZE,              60)
@@ -909,6 +1050,9 @@ index 856d4d7..56c61f4 100644
 -        // Must call startForeground before doing UI work on API 26+
 -        startForeground(NOTIFICATION_ID, buildNotification())
 +        if (bubbleView != null) {
++            // Asked to show again (or a new opacity): apply it to the bubble that's already there.
++            if (!concealed) bubbleView?.alpha = bubbleOpacity
++            reveal()
 +            return START_STICKY
 +        }
 +
@@ -934,6 +1078,7 @@ index 856d4d7..56c61f4 100644
      }
  
      override fun onDestroy() {
++        if (instance === this) instance = null
 +        endAgentSession()
          super.onDestroy()
 +        dictating = false
@@ -942,7 +1087,7 @@ index 856d4d7..56c61f4 100644
          removeBubble()
      }
  
-@@ -118,13 +397,108 @@ class FloatingBubbleService : Service() {
+@@ -118,13 +482,108 @@ class FloatingBubbleService : Service() {
      private fun setupBubble() {
          windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
  
@@ -981,7 +1126,7 @@ index 856d4d7..56c61f4 100644
 +                val logoView = ImageView(this@FloatingBubbleService).apply {
 +                    setImageBitmap(logo)
 +                    scaleType = ImageView.ScaleType.FIT_CENTER
-+                    setColorFilter(Color.parseColor(COLOR_INK), PorterDuff.Mode.SRC_IN)
++                    setColorFilter(Color.parseColor(COLOR_ACCENT), PorterDuff.Mode.SRC_IN)
 +                }
 +                addView(logoView, FrameLayout.LayoutParams(dp2px(23), dp2px(13), Gravity.CENTER))
 +            } else {
@@ -1004,7 +1149,7 @@ index 856d4d7..56c61f4 100644
 +            addView(cancelGlyph, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 +        }
 +
-+        waveformView = WaveformView(this, barCount = 9, barColor = Color.parseColor(COLOR_INK))
++        waveformView = WaveformView(this, barCount = 9, barColor = Color.parseColor(COLOR_ACCENT))
 +        stateLabel = TextView(this).apply {
 +            setTextColor(Color.parseColor(COLOR_INK))
 +            textSize = 12f
@@ -1029,13 +1174,13 @@ index 856d4d7..56c61f4 100644
 +
 +        val finishGlyph = TextView(this).apply {
 +            text = "\u2713"
-+            setTextColor(Color.WHITE)
++            setTextColor(Color.parseColor(COLOR_ON_ACCENT))
 +            textSize = 15f
 +            gravity = Gravity.CENTER
 +            isSoundEffectsEnabled = false
 +        }
 +        finishCircle = FrameLayout(this).apply {
-+            background = circleBackground(COLOR_PURPLE)
++            background = circleBackground(COLOR_INK)
 +            elevation = 2f
 +            addView(finishGlyph, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 +        }
@@ -1056,7 +1201,7 @@ index 856d4d7..56c61f4 100644
  
          val windowType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
              WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-@@ -132,8 +506,8 @@ class FloatingBubbleService : Service() {
+@@ -132,107 +591,1152 @@ class FloatingBubbleService : Service() {
              @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
  
          params = WindowManager.LayoutParams(
@@ -1067,15 +1212,23 @@ index 856d4d7..56c61f4 100644
              windowType,
              WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                      WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-@@ -143,96 +517,879 @@ class FloatingBubbleService : Service() {
-             x = initialX
-             y = initialY
+             PixelFormat.TRANSLUCENT
+         ).apply {
+             gravity = Gravity.TOP or Gravity.START
+-            x = initialX
+-            y = initialY
++            val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
++            x = prefs.getInt(PREF_LAST_X, initialX)
++            y = prefs.getInt(PREF_LAST_Y, initialY)
++            noMoveAnimation(this)
          }
 +        // Start docked flush to whichever edge it's nearer (the app defaults to the right).
 +        val screenWidth = resources.displayMetrics.widthPixels
-+        anchoredToLeft = initialX < screenWidth / 2
++        anchoredToLeft = params!!.x + idleSizePx / 2 < screenWidth / 2
++        params!!.y = params!!.y.coerceIn(0, (resources.displayMetrics.heightPixels - idleSizePx).coerceAtLeast(0))
 +        params!!.x = if (anchoredToLeft) 0 else (screenWidth - idleSizePx).coerceAtLeast(0)
 +        hiddenByTimeout = false
++        concealed = false
  
 +        setIdleAppearance(idleSizePx)
 +        createPauseTarget() // first, so its window sits below the bubble's
@@ -1084,11 +1237,11 @@ index 856d4d7..56c61f4 100644
      }
  
      private fun removeBubble() {
++        if (agentChip != null) { if (chipState == ChipState.COUNTDOWN) undoAgentTask() else removeAgentChip() }
 +        pauseTarget?.let { try { windowManager?.removeView(it) } catch (_: Exception) {} }
 +        pauseTarget = null
 +        pauseCircle = null
 +        pauseShown = false
-+        modeAnimator?.cancel()
 +        snapAnimator?.cancel()
 +        stopAudioCapture()
 +        closeStreamSocket()
@@ -1252,30 +1405,34 @@ index 856d4d7..56c61f4 100644
 +            cornerRadius = dp2px(heightDp / 2).toFloat()
 +        }
 +
++    /** When the current dictation started (a stray second tap inside 500 ms is ignored, like Wispr). */
++    private var listeningSince = 0L
++
 +    private fun handleBubbleTap() {
 +        when (bubbleMode) {
 +            BubbleMode.IDLE -> { agentMode = false; beginListening() }
-+            BubbleMode.LISTENING -> finishListening()
++            // Like Wispr: while recording only ✓ and ✕ act; tapping the waveform does nothing.
++            BubbleMode.LISTENING -> Unit
 +            BubbleMode.PROCESSING -> if (retryable) retryDictation()
 +        }
 +    }
 +
-+    /** Idle squircle -> [cancel · waveform · finish]: the pill grows out of the squircle
-+     *  while the two circles inflate beside it, all in one continuous morph. */
++    /** Idle squircle -> [cancel · waveform · finish], on the same frame (Wispr: "expands instantly"). */
 +    private fun beginListening() {
++        if (agentChip != null) { if (chipState == ChipState.COUNTDOWN) undoAgentTask() else removeAgentChip() }
 +        closePendingFile(delete = false)
 +        pendingPath = null // a new dictation never deletes an earlier failed one
 +        bubbleMode = BubbleMode.LISTENING
++        listeningSince = android.os.SystemClock.uptimeMillis()
 +        cancelIdleTimeout()
++        mainHandler.removeCallbacks(collapseAfterFailure)
++        mainHandler.removeCallbacks(transientCollapse)
 +        val idle = idleContainer ?: return
 +        val row = activeRow ?: return
-+        val idleSize = dp2px(IDLE_SIZE_DP)
-+        val pillFull = dp2px(PILL_WIDTH_DP)
 +
 +        alignToAnchor()
 +        idle.animate().cancel()
-+        // Continue from wherever the press-feedback dip left the squircle, not from 1.0.
-+        val idleStartScale = idle.scaleX
++        idle.visibility = View.GONE
 +        stateLabel?.apply {
 +            animate().cancel()
 +            alpha = 0f
@@ -1288,32 +1445,65 @@ index 856d4d7..56c61f4 100644
 +            setMode(WaveformView.Mode.LIVE)
 +        }
 +        wavePillContainer?.alpha = 1f
-+        // Purple pill = talking to the agent; dark pill = dictating into the text field.
++        // Deep orange pill = talking to the agent; dark pill = dictating into the text field.
 +        wavePillContainer?.background = pillBackground(if (agentMode) COLOR_PURPLE else COLOR_SURFACE, CIRCLE_SIZE_DP)
-+        applyRowFrame(0f, idleSize)
++        val width = applyRowFrame(1f, dp2px(PILL_WIDTH_DP))
 +        row.visibility = View.VISIBLE
-+
-+        morphWindow(EXPAND_MS, dp2px(LISTENING_HEIGHT_DP), frame = { p ->
-+            idle.alpha = (1f - p * 2.5f).coerceAtLeast(0f)
-+            idle.scaleX = idleStartScale * (1f - 0.15f * p)
-+            idle.scaleY = idle.scaleX
-+            applyRowFrame(p, lerp(idleSize, pillFull, p))
-+        }, onEnd = { idle.visibility = View.GONE })
-+        startSpeechRecognition()
++        switchWindow(width, dp2px(LISTENING_HEIGHT_DP))
++        startMicAfterOpenFrame()
 +    }
 +
-+    /** [cancel · waveform · finish] -> waveform pill alone: the circles deflate into it. */
+     /**
+-     * Resolves the bubble icon following the three-tier priority:
+-     *
+-     * 1. **Developer base64** — if [iconBase64] is non-null and decodable, it is
+-     *    scaled to [sizePx] × [sizePx] and clipped to a circle.
+-     * 2. **Launcher icon** — if [useLauncherIcon] is true, the app's own launcher
+-     *    icon (as returned by [android.content.pm.PackageManager.getApplicationIcon])
+-     *    is scaled and clipped to a circle.
+-     * 3. **Colour circle** — a simple filled circle in [bubbleColor] with a drop
+-     *    shadow (always succeeds).
++     * Starts the microphone only once the open row has really been drawn. A resize can take two
++     * layout passes on Android 14+, and the mic setup (foreground switch, socket, AudioRecord;
++     * ~400 ms on the emulator) run between them held the open row back while the old circle sat
++     * at the new spot. A frame or two is ~16-30 ms of audio, which the stream doesn't miss.
+      */
+-    private fun resolveIcon(sizePx: Int): Bitmap {
+-        // 1. Developer-supplied base64 image
+-        iconBase64?.let { b64 ->
+-            decodeBase64Bitmap(b64)?.let { raw ->
+-                return clipToCircle(scaleBitmap(raw, sizePx))
+-            }
++    private fun startMicAfterOpenFrame() {
++        val view = bubbleView ?: return startSpeechRecognition()
++        var started = false
++        var listener: ViewTreeObserver.OnDrawListener? = null
++        val start = Runnable {
++            if (started) return@Runnable
++            started = true
++            listener?.let { l -> runCatching { view.viewTreeObserver.removeOnDrawListener(l) } }
++            if (bubbleMode == BubbleMode.LISTENING) startSpeechRecognition()
+         }
++        // onDraw runs inside the draw pass; posting from it runs the start after that pass ends.
++        val drawListener = ViewTreeObserver.OnDrawListener { mainHandler.post(start) }
++        listener = drawListener
++        view.viewTreeObserver.addOnDrawListener(drawListener)
++        mainHandler.postDelayed(start, 250L) // never wait longer than this for the frame
++    }
++
++    /** [cancel · waveform · finish] -> the waveform pill alone (processing), on the same frame. */
 +    private fun contractToPill() {
-+        val pillFull = dp2px(PILL_WIDTH_DP)
 +        alignToAnchor()
-+        // A fast finish/cancel can interrupt the expand morph before its onEnd hides the
-+        // squircle — make sure it can't linger half-faded under the row.
++        // Make sure the squircle can't linger under the row.
 +        idleContainer?.visibility = View.GONE
-+        morphWindow(CONTRACT_MS, dp2px(PROCESSING_HEIGHT_DP), frame = { p ->
-+            applyRowFrame(1f - p, pillFull)
-+        })
++        activeRow?.visibility = View.VISIBLE
++        val width = applyRowFrame(0f, dp2px(PILL_WIDTH_DP))
++        switchWindow(width, dp2px(PROCESSING_HEIGHT_DP))
 +    }
-+
+ 
+-        // 2. App launcher icon
+-        if (useLauncherIcon) {
+-            getLauncherIconBitmap(sizePx)?.let { return clipToCircle(it) }
 +    private fun finishListening() {
 +        if (bubbleMode != BubbleMode.LISTENING) return
 +        if (agentMode && agentSession) {
@@ -1322,13 +1512,15 @@ index 856d4d7..56c61f4 100644
 +            mainHandler.removeCallbacks(agentSentenceEnd)
 +            mainHandler.postDelayed(agentSentenceEnd, AGENT_SENTENCE_SILENCE_MS)
 +            return
-+        }
+         }
 +        val hadEnoughAudio = bytesStreamed >= MIN_STREAM_BYTES
 +        stopAudioCapture()
 +        bubbleMode = BubbleMode.PROCESSING
 +        waveformView?.setMode(WaveformView.Mode.THINKING)
 +        contractToPill()
-+
+ 
+-        // 3. Coloured circle fallback
+-        return buildColoredCircle(sizePx, bubbleColor)
 +        val socket = streamSocket
 +        if (!hadEnoughAudio) closePendingFile(delete = true)
 +        if (!hadEnoughAudio || socket == null) {
@@ -1344,29 +1536,18 @@ index 856d4d7..56c61f4 100644
 +        socket.send("""{"type":"stop"}""")
 +        // The result normally arrives in ~2 s. If it doesn't, send the recording another way instead of waiting.
 +        mainHandler.postDelayed(resultDeadline, RESULT_DEADLINE_MS)
-+    }
-+
+     }
+ 
 +    private val resultDeadline = Runnable { if (!streamResultReceived) { Log.w(debugTag, "no result in time"); closeStreamSocket(); uploadRecording() } }
 +
      /**
--     * Resolves the bubble icon following the three-tier priority:
--     *
--     * 1. **Developer base64** — if [iconBase64] is non-null and decodable, it is
--     *    scaled to [sizePx] × [sizePx] and clipped to a circle.
--     * 2. **Launcher icon** — if [useLauncherIcon] is true, the app's own launcher
--     *    icon (as returned by [android.content.pm.PackageManager.getApplicationIcon])
--     *    is scaled and clipped to a circle.
--     * 3. **Colour circle** — a simple filled circle in [bubbleColor] with a drop
--     *    shadow (always succeeds).
+-     * Retrieves the app's launcher icon as a [Bitmap] scaled to [sizePx].
+-     * Returns null on any failure so the caller can fall through gracefully.
 +     * The live connection ended before a result. While the user is still talking, recording simply carries on
 +     * (the copy is uploaded when they finish); after they finished, the copy is uploaded now. A refused login
 +     * (401) is shown as such, since an upload would be refused too.
       */
--    private fun resolveIcon(sizePx: Int): Bitmap {
--        // 1. Developer-supplied base64 image
--        iconBase64?.let { b64 ->
--            decodeBase64Bitmap(b64)?.let { raw ->
--                return clipToCircle(scaleBitmap(raw, sizePx))
+-    private fun getLauncherIconBitmap(sizePx: Int): Bitmap? {
 +    private fun streamLost(httpCode: Int?) {
 +        if (streamResultReceived) return
 +        if (httpCode == 401) { streamResultReceived = true; handleStreamFailure("Sign in required"); return }
@@ -1384,6 +1565,7 @@ index 856d4d7..56c61f4 100644
 +        if (pcm.size < MIN_STREAM_BYTES) { handleStreamFailure("Too short"); return }
 +        val body = okhttp3.MultipartBody.Builder().setType(okhttp3.MultipartBody.FORM)
 +            .addFormDataPart("persona", persona)
++            .addFormDataPart("output", currentOutput)
 +            .addFormDataPart("file", "dictation.wav", wav(pcm).toRequestBody("audio/wav".toMediaType()))
 +            .build()
 +        val request = Request.Builder().url(baseUrl.trimEnd('/') + "/api/speech-to-text-translate")
@@ -1392,7 +1574,7 @@ index 856d4d7..56c61f4 100644
 +        streamHttpClient.newCall(request).enqueue(object : okhttp3.Callback {
 +            override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
 +                mainHandler.post { handleStreamFailure("No connection", canRetry = true) }
-             }
++            }
 +            override fun onResponse(call: okhttp3.Call, response: Response) {
 +                val json = runCatching { JSONObject(response.body?.string().orEmpty()) }.getOrNull()
 +                if (!response.isSuccessful || json == null) {
@@ -1431,10 +1613,47 @@ index 856d4d7..56c61f4 100644
 +
 +    private fun closePendingFile(delete: Boolean) {
 +        synchronized(recording) {
++            val wasOpen = pendingFile != null
 +            runCatching { pendingFile?.close() }
 +            pendingFile = null
 +            if (delete) { pendingPath?.delete(); pendingPath = null }
-         }
++            else if (wasOpen) pendingPath?.let { fixWavHeader(it) }
++        }
++    }
++
++    /** Writes the real RIFF and data sizes, so the saved recording plays back in the app. */
++    private fun fixWavHeader(file: java.io.File) {
++        runCatching {
++            java.io.RandomAccessFile(file, "rw").use { raf ->
++                val length = raf.length()
++                if (length < 44) return@use
++                fun le(value: Long) = java.nio.ByteBuffer.allocate(4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
++                    .putInt(value.toInt()).array()
++                raf.seek(4); raf.write(le(length - 8))
++                raf.seek(40); raf.write(le(length - 44))
++            }
++        }.onFailure { Log.w(debugTag, "could not finish the recording header", it) }
++    }
++
++    /** Keeps the recording and writes its result next to it (<stem>.json) for the app's history. */
++    private fun saveResult(json: JSONObject) {
++        val audio = pendingPath
++        closePendingFile(delete = false)
++        pendingPath = null
++        if (audio == null) return
++        runCatching {
++            val meta = JSONObject()
++                .put("transcript", json.optString("transcript"))
++                .put("text", json.optString("parsedOutput"))
++                .put("persona", json.optString("persona"))
++                .put("outputLanguage", currentOutput)
++                .put("wordsSpoken", json.optInt("wordsSpoken"))
++                .put("finishedAt", System.currentTimeMillis())
++            val target = java.io.File(audio.parentFile, audio.name.removeSuffix(".wav") + ".json")
++            val partial = java.io.File(target.path + ".part")
++            partial.writeText(meta.toString())
++            if (!partial.renameTo(target)) { target.writeText(meta.toString()); partial.delete() }
++        }.onFailure { Log.w(debugTag, "could not save the result", it) }
 +    }
 +
 +    /** 16 kHz mono 16-bit PCM with a WAV header. */
@@ -1456,39 +1675,81 @@ index 856d4d7..56c61f4 100644
 +        closeStreamSocket()
 +        bubbleMode = BubbleMode.PROCESSING
 +        waveformView?.setMode(WaveformView.Mode.STATIC)
-+        setLabel("Cancelled")
-+        contractToPill()
-+        mainHandler.postDelayed({ collapseAfterProcessing() }, 300L)
++        // ✕ folds the bubble straight away (Wispr: "folds instantly").
++        collapseAfterProcessing()
 +    }
- 
--        // 2. App launcher icon
--        if (useLauncherIcon) {
--            getLauncherIconBitmap(sizePx)?.let { return clipToCircle(it) }
-+    /** Waveform pill -> idle squircle: the pill shrinks and fades as the squircle
-+     *  scales back in underneath it. */
++
++    /** Waveform pill -> idle squircle, on the same frame ("folds instantly"). */
 +    private fun collapseAfterProcessing() {
 +        if (bubbleMode != BubbleMode.PROCESSING) return
 +        val idle = idleContainer ?: return
-+        val pill = wavePillContainer
 +        val idleSize = dp2px(IDLE_SIZE_DP)
-+        val startPill = pill?.layoutParams?.width ?: dp2px(PILL_WIDTH_DP)
++        mainHandler.removeCallbacks(transientCollapse)
 +
 +        alignToAnchor()
-+        idle.apply {
-+            animate().cancel()
-+            visibility = View.VISIBLE
-+            alpha = 0f
-+            scaleX = 0.85f
-+            scaleY = 0.85f
-         }
-+        morphWindow(COLLAPSE_MS, idleSize, frame = { p ->
-+            pill?.alpha = (1f - p * 1.6f).coerceAtLeast(0f)
-+            val q = ((p - 0.35f) / 0.65f).coerceIn(0f, 1f)
-+            idle.alpha = q
-+            idle.scaleX = 0.85f + 0.15f * q
-+            idle.scaleY = idle.scaleX
-+            maxOf(applyRowFrame(0f, lerp(startPill, idleSize, p)), idleSize)
-+        }, onEnd = { setIdleAppearance(idleSize) })
++        activeRow?.visibility = View.GONE
++        applyRowFrame(0f, dp2px(PILL_WIDTH_DP))
++        stateLabel?.apply { animate().cancel(); alpha = 0f; visibility = View.GONE }
++        idle.animate().cancel()
++        idle.visibility = View.VISIBLE
++        switchWindow(idleSize, idleSize)
++        setIdleAppearance(idleSize)
++        // The keyboard may have closed while we were busy: let the watcher hide the bubble now if so.
++        MutterTextInputAccessibilityService.requestSync()
++    }
++
++    /** A short note in the pill (e.g. "Copied · paste it") that folds away by itself. */
++    private val transientCollapse = Runnable { collapseAfterProcessing() }
++
++    fun showTransientMessage(text: String, durationMs: Long) {
++        if (bubbleView == null || bubbleMode == BubbleMode.LISTENING) return
++        reveal()
++        cancelIdleTimeout()
++        bubbleMode = BubbleMode.PROCESSING
++        waveformView?.setMode(WaveformView.Mode.STATIC)
++        contractToPill()
++        setLabel(text)
++        mainHandler.removeCallbacks(transientCollapse)
++        mainHandler.postDelayed(transientCollapse, durationMs)
++    }
++
++    /** Keyboard closed: hide without tearing anything down (never mid-dictation). */
++    fun conceal() {
++        val view = bubbleView ?: return
++        if (concealed || bubbleMode != BubbleMode.IDLE) return
++        concealed = true
++        BubbleTiming.log { "conceal" }
++        if (agentChip != null && (chipState == ChipState.OFFER || chipState == ChipState.INSTALL)) removeAgentChip()
++        snapAnimator?.cancel()
++        hidePauseTarget()
++        view.animate().cancel()
++        view.visibility = View.INVISIBLE
++        params?.let { it.flags = it.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE }
++        safeUpdateLayout()
++        cancelIdleTimeout()
++        mainHandler.removeCallbacks(stopWhileConcealed)
++        mainHandler.postDelayed(stopWhileConcealed, CONCEALED_STOP_MS)
++    }
++
++    /** Keyboard open again: show the same bubble on this frame. */
++    fun reveal() {
++        mainHandler.removeCallbacks(stopWhileConcealed)
++        val view = bubbleView ?: return
++        if (!concealed) return
++        concealed = false
++        BubbleTiming.log { "reveal" }
++        view.viewTreeObserver.addOnDrawListener(object : ViewTreeObserver.OnDrawListener {
++            override fun onDraw() {
++                BubbleTiming.log { "reveal drawn" }
++                mainHandler.post { runCatching { view.viewTreeObserver.removeOnDrawListener(this) } }
++            }
++        })
++        params?.let { it.flags = it.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv() }
++        safeUpdateLayout()
++        view.animate().cancel()
++        view.alpha = bubbleOpacity
++        view.visibility = View.VISIBLE
++        if (bubbleMode == BubbleMode.IDLE) scheduleIdleTimeout()
 +    }
 +
 +    private fun startSpeechRecognition() {
@@ -1510,6 +1771,7 @@ index 856d4d7..56c61f4 100644
 +        val login = prefs.getString(PREF_VOICE_TOKEN, null)
 +        val token = if (login.isNullOrBlank()) null else prefs.getString(PREF_DEVICE_TOKEN, null) ?: login
 +        val persona = prefs.getString(PREF_VOICE_PERSONA, "Work") ?: "Work"
++        currentOutput = prefs.getString(PREF_VOICE_OUTPUT, "en")?.ifBlank { "en" } ?: "en"
 +        if (baseUrl.isNullOrBlank() || token.isNullOrBlank()) {
 +            showPillMessage("Sign in required")
 +            return
@@ -1517,15 +1779,13 @@ index 856d4d7..56c61f4 100644
 +
 +        // http(s):// -> ws(s):// — e.g. "https://api.example.com" -> "wss://api.example.com"
 +        val wsUrl = baseUrl.trimEnd('/').replaceFirst(Regex("^http"), "ws") +
-+            "/api/speech-stream?persona=" + Uri.encode(persona)
++            "/api/speech-stream?persona=" + Uri.encode(persona) + "&output=" + Uri.encode(currentOutput)
 +
 +        val request = Request.Builder()
 +            .url(wsUrl)
 +            .addHeader("Authorization", "Bearer $token")
 +            .build()
- 
--        // 3. Coloured circle fallback
--        return buildColoredCircle(sizePx, bubbleColor)
++
 +        streamResultReceived = false
 +        bytesStreamed = 0L
 +        // A copy of the recording, so a dropped connection never loses the dictation (see uploadRecording).
@@ -1554,13 +1814,8 @@ index 856d4d7..56c61f4 100644
 +        // were lost. OkHttp queues sends until the socket opens; the server buffers until ready.
 +        streamSocket?.let { beginAudioCapture(it) }
 +        Log.d(debugTag, "stream connecting: $wsUrl")
-     }
- 
--    /**
--     * Retrieves the app's launcher icon as a [Bitmap] scaled to [sizePx].
--     * Returns null on any failure so the caller can fall through gracefully.
--     */
--    private fun getLauncherIconBitmap(sizePx: Int): Bitmap? {
++    }
++
 +    /** Starts the raw-PCM capture loop and relays each buffer read straight to [webSocket]. */
 +    private fun beginAudioCapture(webSocket: WebSocket) {
 +        val minBufferSize = AudioRecord.getMinBufferSize(
@@ -1856,7 +2111,7 @@ index 856d4d7..56c61f4 100644
 +        }
 +        when (json.optString("type")) {
 +            "result" -> {
-+                if (json.optString("parsedOutput").isNotBlank()) closePendingFile(delete = true)
++                if (json.optString("parsedOutput").isNotBlank()) saveResult(json)
 +                streamResultReceived = true
 +                mainHandler.removeCallbacks(resultDeadline)
 +                val translated = json.optString("parsedOutput").takeIf { it.isNotBlank() }
@@ -1872,12 +2127,14 @@ index 856d4d7..56c61f4 100644
 +                        setLabel(when { command.isEmpty() -> "Didn't catch that"; sent -> "Agent: on it"; else -> "Install Mutter Agent" })
 +                        mainHandler.postDelayed({ collapseAfterProcessing() }, if (sent) 900L else 1800L)
 +                    } else if (translated != null) {
++                        // What was said, not the rewrite: if it becomes an agent task ("Do it"), it keeps the user's words.
++                        lastDictationWords = transcript.ifBlank { translated }
 +                        sendBroadcast(Intent(MutterTextInputAccessibilityService.ACTION_TRANSLATION_READY).apply {
 +                            setPackage(packageName)
 +                            putExtra(MutterTextInputAccessibilityService.EXTRA_TRANSLATION, translated)
 +                        })
-+                        setLabel("Done")
-+                        mainHandler.postDelayed({ collapseAfterProcessing() }, 450L)
++                        // The text landing in the field is the feedback; fold at once.
++                        collapseAfterProcessing()
 +                    } else {
 +                        setLabel("No translation")
 +                        mainHandler.postDelayed({ collapseAfterProcessing() }, 1800L)
@@ -1906,12 +2163,9 @@ index 856d4d7..56c61f4 100644
 -        val size   = minOf(src.width, src.height)
 -        val output = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
 -        val canvas = Canvas(output)
--
--        // Draw a solid white circle as a mask
--        val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG)
--        canvas.drawCircle(size / 2f, size / 2f, size / 2f, maskPaint)
 +    private fun handleStreamFailure(message: String, canRetry: Boolean = false) {
 +        stopAudioCapture() // the mic now starts before the connect, so a failed connect must release it
++        closePendingFile(delete = false) // keeps the path: a later pill retry still records its result
 +        if (bubbleMode == BubbleMode.LISTENING) { bubbleMode = BubbleMode.PROCESSING; contractToPill() }
 +        waveformView?.setMode(WaveformView.Mode.STATIC)
 +        retryable = canRetry && !agentMode && synchronized(recording) { recording.size() } >= MIN_STREAM_BYTES
@@ -1921,17 +2175,11 @@ index 856d4d7..56c61f4 100644
 +        mainHandler.postDelayed(collapseAfterFailure, if (retryable) RETRY_OFFER_MS else 2200L)
 +        streamSocket = null
 +    }
- 
--        // Draw the source bitmap restricted to the circle
--        val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
--            xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
--        }
--        canvas.drawBitmap(src, 0f, 0f, imagePaint)
++
 +    /** True while a failed dictation's recording can be sent again by tapping the pill. */
 +    private var retryable = false
 +    private val collapseAfterFailure = Runnable { retryable = false; collapseAfterProcessing() }
- 
--        return output
++
 +    /** Tap on a failed dictation: send the saved recording again, the same way as the upload fallback. */
 +    private fun retryDictation() {
 +        retryable = false
@@ -1940,61 +2188,221 @@ index 856d4d7..56c61f4 100644
 +        setLabel("Retrying…")
 +        streamResultReceived = false
 +        uploadRecording()
++    }
++
++    // -------------------------------------------------------------------------
++    // "Do it": for a few seconds after a dictation lands, a chip beside the idle bubble hands the
++    // words to Mutter Agent instead. Tap it and the text leaves the box, "Agent in 3 · Undo" counts
++    // down, then the task runs. The chip is its own small window, so tapping the bubble itself still
++    // starts the next dictation, and dictating several times in a row never turns into a task.
++    // -------------------------------------------------------------------------
++
++    private enum class ChipState { OFFER, COUNTDOWN, SENT, INSTALL }
+ 
+-        // Draw a solid white circle as a mask
+-        val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+-        canvas.drawCircle(size / 2f, size / 2f, size / 2f, maskPaint)
++    /** The words of the dictation being typed into the box, until it lands (see offerAgentTask). */
++    private var lastDictationWords: String? = null
++    private var agentChip: TextView? = null
++    private var agentChipParams: WindowManager.LayoutParams? = null
++    private var chipState = ChipState.OFFER
++    private var chipCommand = ""
++    private var chipSecondsLeft = 0
++    /** True when "Do it" took the text out of the box, so Undo puts it back. */
++    private var chipTookText = false
++    private val chipTimeout = Runnable { removeAgentChip() }
++    private val chipTick = Runnable { tickAgentCountdown() }
+ 
+-        // Draw the source bitmap restricted to the circle
+-        val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+-            xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
++    private fun offerAgentTask() {
++        val words = lastDictationWords?.trim().orEmpty()
++        lastDictationWords = null
++        if (words.isEmpty() || !isAgentOfferOn(this)) return
++        if (bubbleView == null || concealed || bubbleMode != BubbleMode.IDLE) return
++        if (agentChip != null && chipState == ChipState.COUNTDOWN) return // one task at a time
++        chipCommand = words.take(500) // the agent's own limit
++        showAgentChip(ChipState.OFFER)
++        BubbleTiming.log { "agent offer" }
++        mainHandler.removeCallbacks(chipTimeout)
++        mainHandler.postDelayed(chipTimeout, AGENT_OFFER_MS)
++    }
++
++    private fun onAgentChipTap() {
++        when (chipState) {
++            ChipState.OFFER -> {
++                mainHandler.removeCallbacks(chipTimeout)
++                if (!agentInstalled(this)) {
++                    showAgentChip(ChipState.INSTALL)
++                    mainHandler.postDelayed(chipTimeout, 4_000L)
++                    return
++                }
++                chipTookText = MutterTextInputAccessibilityService.takeBackDictation()
++                chipSecondsLeft = AGENT_UNDO_SECONDS
++                showAgentChip(ChipState.COUNTDOWN)
++                mainHandler.postDelayed(chipTick, 1_000L)
++            }
++            ChipState.COUNTDOWN -> undoAgentTask()
++            ChipState.INSTALL -> {
++                removeAgentChip()
++                runCatching {
++                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(AGENT_DOWNLOAD_URL)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
++                }
++            }
++            ChipState.SENT -> removeAgentChip()
+         }
+-        canvas.drawBitmap(src, 0f, 0f, imagePaint)
++    }
+ 
+-        return output
++    private fun tickAgentCountdown() {
++        if (agentChip == null || chipState != ChipState.COUNTDOWN) return
++        chipSecondsLeft -= 1
++        if (chipSecondsLeft > 0) {
++            showAgentChip(ChipState.COUNTDOWN)
++            mainHandler.postDelayed(chipTick, 1_000L)
++            return
++        }
++        val sent = sendToAgent(this, "RUN", android.os.Bundle().apply {
++            putString("command", chipCommand)
++            putString("source", "dictation")
++        })
++        Log.d(debugTag, "agent task from a dictation: sent=$sent")
++        if (!sent) {
++            // Uninstalled meanwhile: the words go back where they were.
++            if (chipTookText) MutterTextInputAccessibilityService.putBackDictation()
++            chipTookText = false
++            showAgentChip(ChipState.INSTALL)
++            mainHandler.postDelayed(chipTimeout, 4_000L)
++            return
++        }
++        chipTookText = false
++        showAgentChip(ChipState.SENT)
++        mainHandler.postDelayed(chipTimeout, 1_200L)
      }
  
 -    /** Scales [src] to exactly [targetPx] × [targetPx]. */
 -    private fun scaleBitmap(src: Bitmap, targetPx: Int): Bitmap =
 -        Bitmap.createScaledBitmap(src, targetPx, targetPx, true)
-+    /** Drives one state morph. [frame] lays out the content for progress p (0..1) and
-+     *  returns its width; the overlay window is sized and positioned to that same width
-+     *  on the same frame, so the window never clips, lags or overshoots its content.
-+     *  The docked edge stays pinned and the vertical centre stays put. */
-+    /**
-+     * Morphs the bubble between shapes. The window is resized once, to a box that fits both the start and
-+     * end shapes, and once more to the end shape when done; in between only the views inside move. (Resizing
-+     * the overlay window every frame is a round trip to the window manager each time and drops frames.)
-+     */
-+    private fun morphWindow(
-+        durationMs: Long,
-+        targetHeight: Int,
-+        frame: (Float) -> Int,
-+        onEnd: (() -> Unit)? = null,
-+    ) {
-+        val layout = params ?: return
-+        val screenWidth = resources.displayMetrics.widthPixels
-+        val screenHeight = resources.displayMetrics.heightPixels
-+        val centerY = layout.y + layout.height / 2
++    /** Undo (or a new dictation) during the countdown: nothing runs and the text goes back in the box. */
++    private fun undoAgentTask() {
++        mainHandler.removeCallbacks(chipTick)
++        if (chipTookText) MutterTextInputAccessibilityService.putBackDictation()
++        chipTookText = false
++        removeAgentChip()
++    }
  
 -    // -------------------------------------------------------------------------
 -    // Touch handling
 -    // -------------------------------------------------------------------------
-+        snapAnimator?.cancel()
-+        modeAnimator?.cancel()
-+        val endWidth = frame(1f)
-+        frame(0f)
-+        fun place(width: Int, height: Int) {
-+            layout.width = width
-+            layout.height = height
-+            layout.x = if (anchoredToLeft) 0 else (screenWidth - width).coerceAtLeast(0)
-+            layout.y = (centerY - height / 2).coerceIn(0, (screenHeight - height).coerceAtLeast(0))
-+            safeUpdateLayout()
++    private fun showAgentChip(state: ChipState) {
++        val manager = windowManager ?: return
++        chipState = state
++        val chip = agentChip ?: TextView(this).apply {
++            textSize = 13f
++            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
++            gravity = Gravity.CENTER
++            maxLines = 1
++            includeFontPadding = false
++            setPadding(dp2px(14), 0, dp2px(14), 0)
++            isSoundEffectsEnabled = false
++            setOnClickListener { onAgentChipTap() }
 +        }
-+        place(maxOf(layout.width, endWidth), maxOf(layout.height, targetHeight))
-+        modeAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-+            duration = durationMs
-+            interpolator = emphasized
-+            addUpdateListener { animator -> frame(animator.animatedValue as Float) }
-+            addListener(object : AnimatorListenerAdapter() {
-+                private var cancelled = false
-+                override fun onAnimationCancel(animation: Animator) { cancelled = true }
-+                override fun onAnimationEnd(animation: Animator) {
-+                    if (cancelled) return
-+                    place(endWidth, targetHeight)
-+                    onEnd?.invoke()
++        val accent = Color.parseColor(COLOR_ACCENT)
++        when (state) {
++            ChipState.OFFER -> {
++                chip.text = "Do it"
++                chip.setTextColor(Color.parseColor(COLOR_ON_ACCENT))
++                chip.background = pillBackground(COLOR_ACCENT, CHIP_HEIGHT_DP)
++                chip.contentDescription = "Do it: hand this to Mutter Agent"
++            }
++            ChipState.COUNTDOWN -> {
++                val prefix = "Agent in $chipSecondsLeft \u00b7 "
++                chip.text = android.text.SpannableString(prefix + "Undo").apply {
++                    setSpan(android.text.style.ForegroundColorSpan(accent), prefix.length, length, 0)
 +                }
-+            })
-+            start()
++                chip.setTextColor(Color.parseColor(COLOR_INK))
++                chip.background = pillBackground(COLOR_SURFACE, CHIP_HEIGHT_DP)
++                chip.contentDescription = "Mutter Agent starts in $chipSecondsLeft. Tap to undo."
++            }
++            ChipState.SENT -> {
++                chip.text = "Agent: on it"
++                chip.setTextColor(Color.parseColor(COLOR_INK))
++                chip.background = pillBackground(COLOR_SURFACE, CHIP_HEIGHT_DP)
++                chip.contentDescription = chip.text
++            }
++            ChipState.INSTALL -> {
++                chip.text = "Get Mutter Agent"
++                chip.setTextColor(accent)
++                chip.background = pillBackground(COLOR_SURFACE, CHIP_HEIGHT_DP)
++                chip.contentDescription = chip.text
++            }
 +        }
++        val windowType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
++            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
++        else
++            @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
++        val layout = agentChipParams ?: WindowManager.LayoutParams(
++            WindowManager.LayoutParams.WRAP_CONTENT,
++            dp2px(CHIP_HEIGHT_DP),
++            windowType,
++            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
++            PixelFormat.TRANSLUCENT
++        ).also { noMoveAnimation(it) }
++        placeAgentChip(layout)
++        try {
++            if (agentChip == null) manager.addView(chip, layout) else manager.updateViewLayout(chip, layout)
++            agentChip = chip
++            agentChipParams = layout
++        } catch (error: Exception) {
++            Log.w(debugTag, "could not show the agent chip", error)
++        }
++    }
++
++    /** Beside the bubble on its screen side, centred on it. */
++    private fun placeAgentChip(layout: WindowManager.LayoutParams) {
++        val bubble = params ?: return
++        val gap = dp2px(8)
++        val screenWidth = resources.displayMetrics.widthPixels
++        layout.gravity = Gravity.TOP or (if (anchoredToLeft) Gravity.START else Gravity.END)
++        // With END gravity, x is the distance from the right edge of the screen.
++        layout.x = if (anchoredToLeft) bubble.x + bubble.width + gap else screenWidth - bubble.x + gap
++        layout.y = bubble.y + (bubble.height - dp2px(CHIP_HEIGHT_DP)) / 2
++    }
++
++    private fun repositionAgentChip() {
++        val chip = agentChip ?: return
++        val layout = agentChipParams ?: return
++        placeAgentChip(layout)
++        runCatching { windowManager?.updateViewLayout(chip, layout) }
++    }
++
++    private fun removeAgentChip() {
++        mainHandler.removeCallbacks(chipTimeout)
++        mainHandler.removeCallbacks(chipTick)
++        agentChip?.let { chip -> runCatching { windowManager?.removeView(chip) } }
++        agentChip = null
++        agentChipParams = null
++        chipState = ChipState.OFFER
++    }
++
++    /**
++     * Sizes the overlay window to the new shape in one step: the docked edge stays pinned and the
++     * vertical centre stays put. One window update per state change, never one per frame.
++     */
++    private fun switchWindow(width: Int, height: Int) {
++        val layout = params ?: return
++        val screenWidth = resources.displayMetrics.widthPixels
++        val screenHeight = resources.displayMetrics.heightPixels
++        val centerY = layout.y + layout.height / 2
++        snapAnimator?.cancel()
++        layout.width = width
++        layout.height = height
++        layout.x = if (anchoredToLeft) 0 else (screenWidth - width).coerceAtLeast(0)
++        layout.y = (centerY - height / 2).coerceIn(0, (screenHeight - height).coerceAtLeast(0))
++        safeUpdateLayout()
 +    }
 +
 +    private fun lerp(start: Int, end: Int, progress: Float): Int =
@@ -2002,7 +2410,7 @@ index 856d4d7..56c61f4 100644
  
      private fun attachTouchListener() {
          var downParamsX = 0
-@@ -240,34 +1397,123 @@ class FloatingBubbleService : Service() {
+@@ -240,34 +1744,120 @@ class FloatingBubbleService : Service() {
          var downRawX    = 0f
          var downRawY    = 0f
          var isDragging  = false
@@ -2016,14 +2424,16 @@ index 856d4d7..56c61f4 100644
 +        // back on release, so taps feel acknowledged before the morph starts.
 +        fun pressIn(target: View?) {
 +            pressedView = target
-+            target?.animate()?.scaleX(0.9f)?.scaleY(0.9f)?.setDuration(90L)
++            target?.animate()?.scaleX(0.92f)?.scaleY(0.92f)?.setDuration(60L)
 +                ?.setInterpolator(emphasized)?.start()
 +        }
 +        fun pressOut() {
-+            pressedView?.animate()?.scaleX(1f)?.scaleY(1f)?.setDuration(240L)
-+                ?.setInterpolator(OvershootInterpolator(2.5f))?.start()
++            // Straight back, no overshoot: a bounce reads as lag.
++            pressedView?.animate()?.scaleX(1f)?.scaleY(1f)?.setDuration(90L)
++                ?.setInterpolator(emphasized)?.start()
 +            pressedView = null
 +        }
++        var dragStartedAt = 0L
 +        var holding = false
 +        val startHold = Runnable {
 +            if (bubbleMode == BubbleMode.IDLE) {
@@ -2054,7 +2464,7 @@ index 856d4d7..56c61f4 100644
 +                    pressIn(when {
 +                        finishingPress -> finishCircle
 +                        cancelingPress -> cancelCircle
-+                        bubbleMode == BubbleMode.IDLE && modeAnimator?.isRunning != true -> idleContainer
++                        bubbleMode == BubbleMode.IDLE -> idleContainer
 +                        else -> null
 +                    })
 +                    holding = false
@@ -2073,15 +2483,7 @@ index 856d4d7..56c61f4 100644
 +                        finishingPress = false
 +                        cancelingPress = false
 +                        pressOut()
-+                        // Finish any in-flight morph instantly so it doesn't fight the
-+                        // finger for the window position.
-+                        if (modeAnimator?.isRunning == true) {
-+                            modeAnimator?.end()
-+                            downParamsX = params?.x ?: downParamsX
-+                            downParamsY = params?.y ?: downParamsY
-+                            downRawX = event.rawX
-+                            downRawY = event.rawY
-+                        }
++                        dragStartedAt = android.os.SystemClock.uptimeMillis()
                      }
                      if (isDragging) {
 -                        params?.x = downParamsX + dx
@@ -2089,7 +2491,9 @@ index 856d4d7..56c61f4 100644
 +                        params?.x = downParamsX + (event.rawX - downRawX).toInt()
 +                        params?.y = downParamsY + (event.rawY - downRawY).toInt()
                          safeUpdateLayout()
-+                        if (bubbleMode == BubbleMode.IDLE) {
++                        // Only a deliberate drag brings up the snooze target; a quick flick just moves it.
++                        if (bubbleMode == BubbleMode.IDLE &&
++                            android.os.SystemClock.uptimeMillis() - dragStartedAt >= SNOOZE_TARGET_AFTER_MS) {
 +                            showPauseTarget()
 +                            trackPauseTarget(event.rawX, event.rawY)
 +                        }
@@ -2106,14 +2510,15 @@ index 856d4d7..56c61f4 100644
 +                        Log.d(debugTag, "agent hold: released")
 +                        finishListening() // let go = done talking
 +                    } else if (cancelingPress && isInsideChild(cancelCircle, event.x, event.y)) {
-+                        cancelListening()
++                        if (android.os.SystemClock.uptimeMillis() - listeningSince >= 500L) cancelListening()
 +                    } else if (finishingPress && isInsideChild(finishCircle, event.x, event.y)) {
-+                        finishListening()
++                        if (android.os.SystemClock.uptimeMillis() - listeningSince >= 500L) finishListening()
 +                    } else if (isDragging) {
 +                        if (overPauseTarget) pauseFromDrag() else snapToEdge()
 +                        hidePauseTarget()
 +                    } else if (!finishingPress && !cancelingPress) {
-+                        handleBubbleTap()
++                        if (bubbleMode != BubbleMode.IDLE ||
++                            android.os.SystemClock.uptimeMillis() - listeningSince >= 500L) handleBubbleTap()
 +                    }
 +                    finishingPress = false
 +                    cancelingPress = false
@@ -2131,7 +2536,7 @@ index 856d4d7..56c61f4 100644
                      true
                  }
  
-@@ -276,22 +1522,150 @@ class FloatingBubbleService : Service() {
+@@ -276,48 +1866,186 @@ class FloatingBubbleService : Service() {
          }
      }
  
@@ -2163,7 +2568,7 @@ index 856d4d7..56c61f4 100644
 +            }, FrameLayout.LayoutParams(circleSize, circleSize))
 +        }
 +        val label = TextView(this).apply {
-+            text = "Hide for 30 min"
++            text = "Hide for 10 min"
 +            setTextColor(Color.parseColor(COLOR_INK))
 +            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
 +            setShadowLayer(dp2px(3).toFloat(), 0f, 0f, Color.BLACK)
@@ -2232,9 +2637,11 @@ index 856d4d7..56c61f4 100644
 +    private fun pauseFromDrag() {
 +        overPauseTarget = false
 +        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
-+            .putLong(PREF_PAUSED_UNTIL, System.currentTimeMillis() + PAUSE_MS).apply()
-+        Log.d(debugTag, "dropped on the pause target: hidden for 30 minutes")
-+        android.widget.Toast.makeText(this, "Mutter hidden for 30 minutes", android.widget.Toast.LENGTH_SHORT).show()
++            .putLong(PREF_PAUSED_UNTIL, System.currentTimeMillis() + PAUSE_MS)
++            .remove(PREF_LAST_X).remove(PREF_LAST_Y) // comes back at the default spot, like Wispr
++            .apply()
++        Log.d(debugTag, "dropped on the pause target: hidden for 10 minutes")
++        android.widget.Toast.makeText(this, "Mutter hidden for 10 minutes", android.widget.Toast.LENGTH_SHORT).show()
 +        bubbleView?.animate()?.scaleX(0f)?.scaleY(0f)?.alpha(0f)?.setDuration(140L)
 +            ?.withEndAction { stopSelf() }?.start() ?: stopSelf()
 +    }
@@ -2279,10 +2686,15 @@ index 856d4d7..56c61f4 100644
 +        anchoredToLeft = targetX == 0
 +
 +        snapAnimator?.cancel()
++        // Remember the spot (as the idle bubble's top-left) for the next time it appears.
++        val idleSize = dp2px(IDLE_SIZE_DP)
++        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
++            .putInt(PREF_LAST_X, if (anchoredToLeft) 0 else (screenWidth - idleSize).coerceAtLeast(0))
++            .putInt(PREF_LAST_Y, (targetY + bubbleHeight / 2 - idleSize / 2).coerceAtLeast(0))
++            .apply()
 +        snapAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-+            // The target is the screen edge, so an overshoot would only get clipped
-+            // into an abrupt stop — a long decelerate glides in and settles instead.
-+            duration     = 420L
++            // A quick decelerating glide to the edge (a long one read as "slidey").
++            duration     = SNAP_MS
 +            interpolator = emphasized
              addUpdateListener { animator ->
 -                params?.x = animator.animatedValue as Int
@@ -2292,10 +2704,33 @@ index 856d4d7..56c61f4 100644
                  safeUpdateLayout()
              }
              start()
-@@ -304,22 +1678,6 @@ class FloatingBubbleService : Service() {
-         } catch (_: Exception) { /* view already removed */ }
+         }
      }
  
++    /**
++     * Android slides an overlay window to its new spot (~300 ms) when it moves and resizes at
++     * once, which is exactly what opening and folding the bubble do. Measured frame by frame on
++     * the emulator: the idle circle slid left for 4 frames before the open row appeared. Turn
++     * that off so every state change lands on the next frame.
++     */
++    private fun noMoveAnimation(layout: WindowManager.LayoutParams) {
++        if (Build.VERSION.SDK_INT >= 34) {
++            layout.setCanPlayMoveAnimation(false)
++            return
++        }
++        // Before Android 14 the same switch is the platform's PRIVATE_FLAG_NO_MOVE_ANIMATION.
++        runCatching {
++            val field = WindowManager.LayoutParams::class.java.getField("privateFlags")
++            field.setInt(layout, field.getInt(layout) or 0x00000040)
++        }
++    }
++
+     private fun safeUpdateLayout() {
+         try {
+             bubbleView?.let { windowManager?.updateViewLayout(it, params) }
+         } catch (_: Exception) { /* view already removed */ }
+-    }
+-
 -    // -------------------------------------------------------------------------
 -    // Open host app
 -    // -------------------------------------------------------------------------
@@ -2310,12 +2745,11 @@ index 856d4d7..56c61f4 100644
 -                )
 -            }
 -        intent?.let { startActivity(it) }
--    }
--
++        repositionAgentChip()
+     }
+ 
      // -------------------------------------------------------------------------
-     // Notification (required for foreground service)
-     // -------------------------------------------------------------------------
-@@ -360,46 +1718,131 @@ class FloatingBubbleService : Service() {
+@@ -360,46 +2088,131 @@ class FloatingBubbleService : Service() {
      // Generic helpers
      // -------------------------------------------------------------------------
  
@@ -2336,11 +2770,7 @@ index 856d4d7..56c61f4 100644
 +            resources.displayMetrics
 +        ).roundToInt()
 +}
- 
--        // Drop shadow
--        val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
--            this.color = Color.argb(60, 0, 0, 0)
--            maskFilter  = BlurMaskFilter(6f, BlurMaskFilter.Blur.NORMAL)
++
 +/**
 + * Draws a row of vertical bars representing an audio waveform. Used as a static glyph
 + * (idle bubble icon, fixed bar heights), as a live amplitude-reactive visualizer while
@@ -2373,7 +2803,11 @@ index 856d4d7..56c61f4 100644
 +    private var loudness = 0f
 +    private var clockSeconds = 0f
 +    private var lastFrameNanos = 0L
-+
+ 
+-        // Drop shadow
+-        val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+-            this.color = Color.argb(60, 0, 0, 0)
+-            maskFilter  = BlurMaskFilter(6f, BlurMaskFilter.Blur.NORMAL)
 +    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
 +        style = Paint.Style.STROKE
 +        strokeCap = Paint.Cap.ROUND
@@ -2481,10 +2915,10 @@ index 856d4d7..56c61f4 100644
  }
 diff --git a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/MutterTextInputAccessibilityService.kt b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/MutterTextInputAccessibilityService.kt
 new file mode 100644
-index 0000000..e596d73
+index 0000000..8a34fa1
 --- /dev/null
 +++ b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/MutterTextInputAccessibilityService.kt
-@@ -0,0 +1,173 @@
+@@ -0,0 +1,377 @@
 +package com.rnfloatingbubble
 +
 +import android.accessibilityservice.AccessibilityService
@@ -2495,10 +2929,13 @@ index 0000000..e596d73
 +import android.content.Context
 +import android.content.Intent
 +import android.content.IntentFilter
++import android.graphics.Rect
 +import android.os.Build
 +import android.os.Bundle
 +import android.os.Handler
 +import android.os.Looper
++import android.os.SystemClock
++import android.provider.Settings
 +import android.view.accessibility.AccessibilityEvent
 +import android.view.accessibility.AccessibilityNodeInfo
 +import android.view.accessibility.AccessibilityWindowInfo
@@ -2509,6 +2946,20 @@ index 0000000..e596d73
 +    companion object {
 +        const val ACTION_TRANSLATION_READY = "com.anonymous.mobile.TRANSLATION_READY"
 +        const val EXTRA_TRANSLATION = "translation"
++
++        @Volatile private var instance: MutterTextInputAccessibilityService? = null
++
++        /** Re-checks "is the keyboard up on a text field?" now (e.g. after a dictation, which keeps the bubble up). */
++        fun requestSync() {
++            val service = instance ?: return
++            service.mainHandler.post { service.syncFocusedInput() }
++        }
++
++        /** "Do it": takes the last dictation back out of the box it was typed into. False if it isn't there as typed. */
++        fun takeBackDictation(): Boolean = instance?.takeBack() ?: false
++
++        /** Undo of "Do it": puts the dictation back (or, if the box changed meanwhile, on the clipboard). */
++        fun putBackDictation() { instance?.putBack() }
 +    }
 +
 +    private val mainHandler = Handler(Looper.getMainLooper())
@@ -2519,6 +2970,87 @@ index 0000000..e596d73
 +            if (text.isBlank()) return
 +            insertTextIntoFocusedField(text)
 +        }
++    }
++
++    /** Where the last dictation went: the box's text around it (null when it was pasted in). */
++    private class Typed(val before: String?, val words: String, val after: String?)
++    private var lastTyped: Typed? = null
++    /** What "Do it" took out: the box's text before and after, the words, and where they were. */
++    private class Taken(val original: String, val without: String, val words: String, val at: Int)
++    private var taken: Taken? = null
++
++    /** The box's text, or "" while it only shows its placeholder. */
++    private fun realText(node: AccessibilityNodeInfo): String {
++        // An empty field reports its placeholder ("Message") as its text.
++        // WhatsApp-style custom fields report their placeholder as the text without setting
++        // isShowingHintText, which put "Message" in front of every dictation.
++        val raw = node.text?.toString().orEmpty()
++        val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) node.hintText?.toString() else null
++        val showingHint = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && node.isShowingHintText) ||
++                (raw.isNotEmpty() && (raw == hint || raw == node.contentDescription?.toString()))
++        return if (showingHint) "" else raw
++    }
++
++    /** Sets the whole text of the box and puts the cursor at [cursor]. */
++    private fun setText(node: AccessibilityNodeInfo, text: String, cursor: Int): Boolean {
++        val ok = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
++            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
++        })
++        if (ok) node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, Bundle().apply {
++            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, cursor.coerceIn(0, text.length))
++            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, cursor.coerceIn(0, text.length))
++        })
++        return ok
++    }
++
++    private fun takeBack(): Boolean {
++        val typed = lastTyped ?: return false
++        val node = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
++        return try {
++            val current = realText(node)
++            val start: Int
++            val end: Int
++            if (typed.before != null && typed.after != null && current == typed.before + typed.words + typed.after) {
++                // Untouched since it was typed: remove exactly what the dictation added.
++                start = typed.before.length
++                end = start + typed.words.length
++            } else {
++                // Pasted, or edited since: remove the words only if they appear exactly once.
++                val words = typed.words.trim()
++                val at = current.indexOf(words)
++                if (words.isEmpty() || at < 0 || current.indexOf(words, at + 1) >= 0) return false
++                // Also the one joining space that came with them.
++                start = if (at > 0 && current[at - 1] == ' ') at - 1 else at
++                end = if (start == at && at + words.length < current.length && current[at + words.length] == ' ')
++                    at + words.length + 1 else at + words.length
++            }
++            val without = current.removeRange(start, end)
++            if (!setText(node, without, start)) return false
++            taken = Taken(current, without, current.substring(start, end), start)
++            lastTyped = null
++            true
++        } catch (_: Exception) {
++            false
++        } finally {
++            node.recycle()
++        }
++    }
++
++    private fun putBack() {
++        val was = taken ?: return
++        taken = null
++        var restored = false
++        val node = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
++        if (node != null) {
++            try {
++                restored = realText(node) == was.without && setText(node, was.original, was.at + was.words.length)
++            } catch (_: Exception) {
++            } finally {
++                node.recycle()
++            }
++        }
++        // The box changed or lost focus meanwhile: don't overwrite it, hand the words over instead.
++        if (!restored) copyInstead(was.words)
 +    }
 +
 +    /**
@@ -2541,19 +3073,15 @@ index 0000000..e596d73
 +            val node = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
 +                ?: return false
 +            return try {
-+                // An empty field reports its placeholder ("Message") as its text.
-+                // WhatsApp-style custom fields report their placeholder as the text without setting
-+                // isShowingHintText, which put "Message" in front of every dictation.
-+                val raw = node.text?.toString().orEmpty()
-+                val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) node.hintText?.toString() else null
-+                val showingHint = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && node.isShowingHintText) ||
-+                        (raw.isNotEmpty() && (raw == hint || raw == node.contentDescription?.toString()))
-+                val existing = if (showingHint) "" else raw
++                val existing = realText(node)
 +                var start = node.textSelectionStart
 +                var end = node.textSelectionEnd
 +                // No cursor reported (WhatsApp): the reported text may be the placeholder, so paste
 +                // at the real cursor instead of rebuilding the field from text we can't trust.
-+                if (!showingHint && raw.isNotEmpty() && (start < 0 || end < 0) && pasteInto(node, text.trim())) return true
++                if (existing.isNotEmpty() && (start < 0 || end < 0) && pasteInto(node, text.trim())) {
++                    lastTyped = Typed(null, text.trim(), null)
++                    return true
++                }
 +                // No known cursor (-1) or one outside the text: append at the end.
 +                if (start < 0 || end < 0 || start > existing.length || end > existing.length) {
 +                    start = existing.length
@@ -2568,21 +3096,14 @@ index 0000000..e596d73
 +                val inserted = leading + text.trim() + trailing
 +                val updated = before + inserted + after
 +
-+                val arguments = Bundle().apply {
-+                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, updated)
++                // Leave the cursor right after the dictation so the next one continues there.
++                val cursor = (before.length + inserted.length - trailing.length).coerceAtMost(updated.length)
++                if (setText(node, updated, cursor)) {
++                    lastTyped = Typed(before, inserted, after)
++                    return true
 +                }
-+                val ok = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
 +                // Web pages, Flutter and some custom editors refuse SET_TEXT but accept a paste.
-+                if (!ok) return pasteInto(node, text.trim())
-+                if (ok) {
-+                    // Leave the cursor right after the dictation so the next one continues there.
-+                    val cursor = (before.length + inserted.length - trailing.length).coerceAtMost(updated.length)
-+                    node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, Bundle().apply {
-+                        putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, cursor)
-+                        putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, cursor)
-+                    })
-+                }
-+                ok
++                pasteInto(node, text.trim()).also { if (it) lastTyped = Typed(null, text.trim(), null) }
 +            } catch (_: Exception) {
 +                false
 +            } finally {
@@ -2590,19 +3111,31 @@ index 0000000..e596d73
 +            }
 +        }
 +
-+        if (tryInsert()) return
++        lastTyped = null
++        taken = null
++        if (tryInsert()) { FloatingBubbleService.dictationLanded(); return }
 +
 +        var attempts = 0
 +        val retry = object : Runnable {
 +            override fun run() {
-+                if (tryInsert() || ++attempts >= 10) return
++                if (tryInsert()) { FloatingBubbleService.dictationLanded(); return }
++                if (++attempts >= 10) { copyInstead(text); return }
 +                mainHandler.postDelayed(this, 250L)
 +            }
 +        }
 +        mainHandler.postDelayed(retry, 250L)
 +    }
 +
++    /** No field took the text (the user switched apps, or the app refuses it): like Wispr, put it on the
++     *  clipboard and say so on the bubble. It is already saved in Mutter's history. */
++    private fun copyInstead(text: String) {
++        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
++        clipboard.setPrimaryClip(ClipData.newPlainText("Mutter", text.trim()))
++        FloatingBubbleService.showInsertFallback()
++    }
++
 +    override fun onServiceConnected() {
++        instance = this
 +        val filter = IntentFilter(ACTION_TRANSLATION_READY)
 +        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
 +            registerReceiver(translationReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -2611,10 +3144,12 @@ index 0000000..e596d73
 +        }
 +        serviceInfo = serviceInfo.apply {
 +            eventTypes = AccessibilityEvent.TYPE_VIEW_FOCUSED or
++                    AccessibilityEvent.TYPE_VIEW_CLICKED or // a tap on an already-focused text box
 +                    AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
 +                    AccessibilityEvent.TYPE_WINDOWS_CHANGED // keyboard opening/closing
 +            feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
-+            notificationTimeout = 100
++            // No batching: the keyboard's own "shown" event must reach us the moment it fires.
++            notificationTimeout = 0
 +            flags = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
 +        }
 +    }
@@ -2622,9 +3157,35 @@ index 0000000..e596d73
 +    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
 +        if (event == null) return
 +
++        BubbleTiming.log { "a11y event ${AccessibilityEvent.eventTypeToString(event.eventType)} ${event.packageName}/${event.className} eventTime=${event.eventTime}" }
++        val now = SystemClock.uptimeMillis()
 +        when (event.eventType) {
-+            AccessibilityEvent.TYPE_VIEW_FOCUSED,
-+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
++            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
++                if (isKeyboardShowing(event)) {
++                    keyboardShownAt = now
++                    keyboardClosing = false
++                } else if (event.packageName?.toString() != packageName) {
++                    screenChangedAt = now
++                }
++                syncFocusedInput()
++            }
++            // The user tapping a text box: the keyboard is coming. These events arrive at once,
++            // while the keyboard's own event is held back by Android until its window is listed
++            // (~180 ms later), so the bubble shows on the tap.
++            AccessibilityEvent.TYPE_VIEW_CLICKED -> if (isTextBox(event)) {
++                fieldTappedAt = now
++                keyboardClosing = false
++                syncFocusedInput()
++            }
++            AccessibilityEvent.TYPE_VIEW_FOCUSED -> {
++                // Focus that comes with a screen opening is the app's own (e.g. Messages focuses
++                // the reply box without a keyboard), so only a later focus counts as a tap.
++                if (isTextBox(event) && now - screenChangedAt > SCREEN_OPEN_FOCUS_MS) {
++                    fieldTappedAt = now
++                    keyboardClosing = false
++                }
++                syncFocusedInput()
++            }
 +            AccessibilityEvent.TYPE_WINDOWS_CHANGED -> syncFocusedInput()
 +        }
 +    }
@@ -2634,6 +3195,7 @@ index 0000000..e596d73
 +    }
 +
 +    override fun onDestroy() {
++        if (instance === this) instance = null
 +        mainHandler.removeCallbacksAndMessages(null)
 +        unregisterReceiver(translationReceiver)
 +        FloatingBubbleService.hideForTextInput(this)
@@ -2641,23 +3203,99 @@ index 0000000..e596d73
 +    }
 +
 +    private val hideBubble = Runnable { FloatingBubbleService.hideForTextInput(this) }
++    private val resync = Runnable { syncFocusedInput() }
++
++    /**
++     * When the keyboard opens, the keyboard app's own window (InputMethodService's
++     * SoftInputWindow) announces itself 30-60 ms after the tap, as it starts sliding in. The
++     * accessibility window list only lists the keyboard later, so the bubble waited for that.
++     */
++    private var keyboardShownAt = 0L
++
++    private fun isKeyboardShowing(event: AccessibilityEvent): Boolean {
++        val cls = event.className?.toString().orEmpty()
++        if (cls == "android.inputmethodservice.SoftInputWindow") return true
++        val pkg = event.packageName?.toString() ?: return false
++        val ime = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
++            ?.substringBefore('/')
++        return pkg == ime && !cls.endsWith("Activity") // the keyboard's window, not its settings screen
++    }
++
++    private fun isTextBox(event: AccessibilityEvent): Boolean {
++        val cls = event.className?.toString() ?: return false
++        // EditText covers platform, AppCompat/Material, Compose and WebView text boxes.
++        return cls.endsWith("EditText") || cls.endsWith("AutoCompleteTextView")
++    }
++
++    /** When a text box was tapped / the screen last changed (uptime ms). */
++    private var fieldTappedAt = 0L
++    private var screenChangedAt = 0L
++
++    /** The keyboard window's last listed bounds, and whether it is sliding away. */
++    private var lastKeyboardBounds: Rect? = null
++    private var keyboardClosing = false
 +
 +    private fun syncFocusedInput() {
-+        val focusedNode = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
++        mainHandler.removeCallbacks(resync)
++        val now = SystemClock.uptimeMillis()
++
++        // The window list follows the keyboard as it slides (its bounds move, same size). Moving
++        // down as a whole means it is closing: leave on that first step, not when it is gone.
++        val bounds = windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
++            ?.let { window -> Rect().also { window.getBoundsInScreen(it) } }
++        val previous = lastKeyboardBounds
++        lastKeyboardBounds = bounds
++        if (bounds == null) {
++            keyboardClosing = false
++        } else if (previous != null && bounds.width() == previous.width() && bounds.height() == previous.height()) {
++            if (bounds.top > previous.top) keyboardClosing = true      // sliding down: closing
++            else if (bounds.top < previous.top) keyboardClosing = false // sliding up: opening again
++        }
++
++        // Signals that arrive before the window list catches up, trusted for a moment.
++        val sinceShown = now - keyboardShownAt
++        val sinceTap = now - fieldTappedAt
++        val announced = sinceShown < KEYBOARD_LIST_CATCH_UP_MS
++        val tapped = sinceTap < FIELD_TAP_GRACE_MS
++        val recheckIn = maxOf(
++            if (announced) KEYBOARD_LIST_CATCH_UP_MS - sinceShown else 0L,
++            if (tapped) FIELD_TAP_GRACE_MS - sinceTap else 0L,
++        )
++        if (recheckIn > 0) mainHandler.postDelayed(resync, recheckIn)
++
++        val keyboardUp = !keyboardClosing && (bounds != null || announced || tapped)
++        mainHandler.removeCallbacks(hideBubble)
++        if (!keyboardUp) {
++            BubbleTiming.log { "sync: keyboard ${if (keyboardClosing) "closing" else "down"} -> hide" }
++            FloatingBubbleService.hideForTextInput(this)
++            return
++        }
 +        // Many apps keep a field focused after the keyboard closes (chat boxes, search
 +        // bars), so "focused + editable" alone left the bubble up while just reading.
-+        val typing = focusedNode?.isEditable == true &&
-+                windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
-+        focusedNode?.recycle()
-+        mainHandler.removeCallbacks(hideBubble)
-+        if (typing) {
++        // findFocus() on the service searches every window in one call (no root lookup first).
++        val editable = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.let { node ->
++            val result = node.isEditable
++            node.recycle()
++            result
++        } == true
++        BubbleTiming.log { "sync: keyboardUp listed=${bounds != null} announced=$announced tapped=$tapped editable=$editable" }
++        if (editable) {
 +            FloatingBubbleService.showForTextInput(this)
 +        } else {
-+            // The keyboard drops for a moment when switching fields/apps; don't flicker.
-+            mainHandler.postDelayed(hideBubble, 300L)
++            // Keyboard up but focus moving between views: give it a moment before hiding.
++            mainHandler.postDelayed(hideBubble, FOCUS_SETTLE_MS)
 +        }
 +    }
 +}
++
++/** How long the keyboard's own "shown" event is trusted while the window list catches up. */
++private const val KEYBOARD_LIST_CATCH_UP_MS = 600L
++/** Keyboard up but no editable focus yet (focus moving between views): wait this long. */
++private const val FOCUS_SETTLE_MS = 100L
++/** After a tap on a text box, how long the bubble waits for the keyboard before leaving. */
++private const val FIELD_TAP_GRACE_MS = 600L
++/** A text box focused this soon after a screen opened was focused by the app, not a tap. */
++private const val SCREEN_OPEN_FOCUS_MS = 700L
 diff --git a/node_modules/@increase21/rn-floating-bubble/android/src/main/res/values/strings.xml b/node_modules/@increase21/rn-floating-bubble/android/src/main/res/values/strings.xml
 index 5d3adb3..dd378b7 100644
 --- a/node_modules/@increase21/rn-floating-bubble/android/src/main/res/values/strings.xml
@@ -2670,20 +3308,20 @@ index 5d3adb3..dd378b7 100644
  </resources>
 diff --git a/node_modules/@increase21/rn-floating-bubble/android/src/main/res/xml/mutter_text_input_accessibility_service.xml b/node_modules/@increase21/rn-floating-bubble/android/src/main/res/xml/mutter_text_input_accessibility_service.xml
 new file mode 100644
-index 0000000..8a1d67f
+index 0000000..0ba2404
 --- /dev/null
 +++ b/node_modules/@increase21/rn-floating-bubble/android/src/main/res/xml/mutter_text_input_accessibility_service.xml
 @@ -0,0 +1,8 @@
 +<?xml version="1.0" encoding="utf-8"?>
 +<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-+    android:accessibilityEventTypes="typeViewFocused|typeWindowStateChanged|typeWindowsChanged"
++    android:accessibilityEventTypes="typeViewFocused|typeViewClicked|typeWindowStateChanged|typeWindowsChanged"
 +    android:accessibilityFeedbackType="feedbackGeneric"
 +    android:canRetrieveWindowContent="true"
 +    android:description="@string/mutter_text_input_accessibility_description"
-+    android:notificationTimeout="100"
++    android:notificationTimeout="0"
 +    android:accessibilityFlags="flagRetrieveInteractiveWindows" />
 diff --git a/node_modules/@increase21/rn-floating-bubble/lib/index.d.ts b/node_modules/@increase21/rn-floating-bubble/lib/index.d.ts
-index 03f5eba..6ea69ac 100644
+index 03f5eba..326515c 100644
 --- a/node_modules/@increase21/rn-floating-bubble/lib/index.d.ts
 +++ b/node_modules/@increase21/rn-floating-bubble/lib/index.d.ts
 @@ -34,6 +34,8 @@ export interface FloatingBubbleOptions {
@@ -2703,11 +3341,13 @@ index 03f5eba..6ea69ac 100644
      /**
       * Hide and destroy the floating bubble.
       */
-@@ -57,6 +60,10 @@ declare const FloatingBubble: {
+@@ -57,6 +60,12 @@ declare const FloatingBubble: {
       * Returns `true` if the SYSTEM_ALERT_WINDOW permission has been granted.
       */
      hasPermission(): Promise<boolean>;
 +    configureVoiceSession(baseUrl: string, token: string, persona?: string): Promise<void>;
++    /** Language the cleaned text is written in ("en" by default). */
++    setOutputLanguage(code?: string): Promise<void>;
 +    hasTextInputPermission(): Promise<boolean>;
 +    requestTextInputPermission(): Promise<boolean>;
 +    needsRestrictedSettingsUnlock(): Promise<boolean>;
@@ -2715,7 +3355,7 @@ index 03f5eba..6ea69ac 100644
       * Opens the system settings screen so the user can grant the
       * SYSTEM_ALERT_WINDOW ("Display over other apps") permission.
 diff --git a/node_modules/@increase21/rn-floating-bubble/lib/index.js b/node_modules/@increase21/rn-floating-bubble/lib/index.js
-index e5b999e..8afa158 100644
+index e5b999e..e507904 100644
 --- a/node_modules/@increase21/rn-floating-bubble/lib/index.js
 +++ b/node_modules/@increase21/rn-floating-bubble/lib/index.js
 @@ -32,9 +32,26 @@ const FloatingBubble = {
@@ -2745,7 +3385,7 @@ index e5b999e..8afa158 100644
      /**
       * Hide and destroy the floating bubble.
       */
-@@ -62,6 +79,30 @@ const FloatingBubble = {
+@@ -62,6 +79,36 @@ const FloatingBubble = {
          }
          return NativeFloatingBubble.hasPermission();
      },
@@ -2754,6 +3394,12 @@ index e5b999e..8afa158 100644
 +            return Promise.resolve();
 +        }
 +        return NativeFloatingBubble.configureVoiceSession(baseUrl, token, persona);
++    },
++    setOutputLanguage(code = 'en') {
++        if (Platform.OS !== 'android' || !NativeFloatingBubble.setOutputLanguage) {
++            return Promise.resolve();
++        }
++        return NativeFloatingBubble.setOutputLanguage(code);
 +    },
 +    hasTextInputPermission() {
 +        if (Platform.OS !== 'android') {

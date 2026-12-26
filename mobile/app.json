@@ -5,15 +5,15 @@
     "scheme": "mutter",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/mutter-app-icon.png",
+    "icon": "./assets/mutter-icon-dark.png",
     "userInterfaceStyle": "dark",
     "ios": {
       "supportsTablet": true
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#fbfbf8",
-        "foregroundImage": "./assets/mutter-app-icon.png"
+        "backgroundColor": "#000000",
+        "foregroundImage": "./assets/mutter-adaptive-foreground.png"
       },
       "permissions": [
         "android.permission.RECORD_AUDIO",
@@ -32,13 +32,22 @@
           "experimentalLauncherActivity": false
         }
       ],
-      "expo-asset"
+      "expo-asset",
+      "expo-sqlite",
+      "expo-audio",
+      "expo-font"
     ],
     "extra": {
       "eas": {
         "projectId": "2f220bc4-c67a-4ed8-9194-084868448aed"
       }
     },
-    "owner": "null-vector42"
+    "owner": "null-vector42",
+    "backgroundColor": "#000000",
+    "splash": {
+      "image": "./assets/mutter-splash-mark.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#000000"
+    }
   }
 }

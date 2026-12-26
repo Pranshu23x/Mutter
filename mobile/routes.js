@@ -1,9 +1,12 @@
 export const SCREENS = Object.freeze({
+  TABS: "tabs",
   HOME: "home",
+  HISTORY: "history",
   STYLE: "style",
-  PROFILE: "profile",
   SETTINGS: "settings",
+  DETAIL: "detail",
   ACCOUNT: "account",
   PERSONALIZATION: "personalization",
   AGENT: "agent",
+  LANGUAGE: "language",
 });
