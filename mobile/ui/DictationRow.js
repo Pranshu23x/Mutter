@@ -47,7 +47,10 @@ export function useRetry() {
         return true;
       } catch (error) {
         tap("warn");
-        toast(error.message || "Couldn't send it. Try again");
+        const message = error.message || "Couldn't send it. Try again";
+        // Inside a sheet (a native modal) a toast would sit underneath it.
+        if (overrides.onError) overrides.onError(message);
+        else toast(message);
         return false;
       }
     },
@@ -128,10 +131,17 @@ export default function DictationRow({ item, onPress, showDay = false }) {
     showDay ? `${dayLabel(item.created_at)} ${timeLabel(item.created_at)}` : timeLabel(item.created_at),
     item.persona,
     language,
-    isCurrent && player.duration ? `${formatClock(player.position)} / ${formatClock(player.duration)}` : seconds ? formatClock(seconds) : null,
+    isCurrent && player.duration && (player.playing || player.position > 0.05)
+      ? `${formatClock(player.position)} / ${formatClock(player.duration)}`
+      : seconds
+        ? formatClock(seconds)
+        : null,
   ]
     .filter(Boolean)
-    .join("  ·  ");
+    .join(" · ");
+  // The body already says "not turned into text"; only add a line for a specific reason.
+  const reason = item.error && !/^not sent/i.test(item.error) ? item.error : null;
+  const failedLine = failed ? [body ? "NOT SENT" : null, reason].filter(Boolean).join(" · ") : "";
 
   return (
     <PressScale onPress={onPress} scaleTo={0.985} haptic="select" accessibilityRole="button">
@@ -153,9 +163,9 @@ export default function DictationRow({ item, onPress, showDay = false }) {
             </Txt>
             {item.starred ? <Star size={11} color={colors.accent} fill={colors.accent} /> : null}
           </View>
-          {failed && !retrying ? (
+          {failedLine && !retrying ? (
             <Txt variant="mono" style={styles.failed} numberOfLines={1}>
-              NOT SENT{item.error ? `  ·  ${item.error}` : ""}
+              {failedLine}
             </Txt>
           ) : null}
         </View>

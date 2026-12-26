@@ -3,13 +3,12 @@
 import { useMemo, useState } from "react";
 import { FlatList, RefreshControl, StyleSheet, TextInput, View } from "react-native";
 import { useNavigation } from "@react-navigation/native";
-import { SafeAreaView } from "react-native-safe-area-context";
 import { History as HistoryIcon, RotateCcw, Search, SearchX, X } from "lucide-react-native";
 import { SCREENS } from "../routes";
 import { KEYS, usePersistentState } from "../db/settings";
 import { importPendingRecordings, syncFromAccount, useDictations, useStats } from "../db/dictations";
 import { DEV_BYPASS_TOKEN, useAuth } from "../auth/AuthContext";
-import { Button, Chips, EmptyState, Kicker, ListBlock, PageHeader, PressScale, Reveal, Txt } from "../ui/components";
+import { Button, Chips, EmptyState, Kicker, ListBlock, PageHeader, PressScale, Reveal, Txt, SafeView } from "../ui/components";
 import DictationRow, { dayLabel, useRetry } from "../ui/DictationRow";
 import { colors, fonts, radii } from "../ui/theme";
 
@@ -70,8 +69,8 @@ export default function HistoryScreen() {
       <PageHeader
         title="History"
         subtitle={
-          stats.total
-            ? `${stats.total.toLocaleString()} dictations · ${stats.words.toLocaleString()} words · kept on this phone`
+          stats.total + (stats.failed || 0)
+            ? `${(stats.total + (stats.failed || 0)).toLocaleString()} recordings · ${stats.words.toLocaleString()} words · kept on this phone`
             : "Kept on this phone, with the recording"
         }
       />
@@ -122,7 +121,7 @@ export default function HistoryScreen() {
     );
 
   return (
-    <SafeAreaView style={styles.screen} edges={["top"]}>
+    <SafeView style={styles.screen} edges={["top"]}>
       <FlatList
         data={groups}
         keyExtractor={(group) => group.day}
@@ -145,7 +144,7 @@ export default function HistoryScreen() {
           </Reveal>
         )}
       />
-    </SafeAreaView>
+    </SafeView>
   );
 }
 

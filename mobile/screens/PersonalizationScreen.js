@@ -2,12 +2,11 @@
 // will look. Saved on the phone and on your account (the server applies it).
 import { useState } from "react";
 import { StyleSheet, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
 import Animated, { FadeIn, FadeInRight, FadeOutLeft, useAnimatedStyle, withTiming } from "react-native-reanimated";
 import { ArrowLeft, Check, X } from "lucide-react-native";
 import { supabase } from "../lib/supabaseClient";
 import { KEYS, getSetting, setSetting } from "../db/settings";
-import { Button, IconButton, PressScale, Txt, tap } from "../ui/components";
+import { Button, IconButton, PressScale, Txt, tap, SafeView } from "../ui/components";
 import { colors, fonts, motion, radii } from "../ui/theme";
 
 const STEPS = [
@@ -92,7 +91,7 @@ export default function PersonalizationScreen({ navigation }) {
   };
 
   return (
-    <SafeAreaView style={styles.screen}>
+    <SafeView style={styles.screen}>
       <View style={styles.header}>
         {step > 0 ? (
           <IconButton icon={ArrowLeft} onPress={() => setStep(step - 1)} accessibilityLabel="Back" />
@@ -105,11 +104,12 @@ export default function PersonalizationScreen({ navigation }) {
         </Txt>
       </View>
 
+      <View style={{ flex: 1 }}>
       <Animated.View
         key={current.key}
         entering={FadeInRight.duration(320).easing(motion.ease)}
         exiting={FadeOutLeft.duration(160)}
-        style={styles.body}
+        style={[StyleSheet.absoluteFill, styles.body]}
       >
         <Txt variant="kicker">{current.apps}</Txt>
         <Txt variant="display" style={{ marginTop: 12 }}>
@@ -147,6 +147,7 @@ export default function PersonalizationScreen({ navigation }) {
           })}
         </View>
       </Animated.View>
+      </View>
 
       <View style={styles.footer}>
         <Button
@@ -158,7 +159,7 @@ export default function PersonalizationScreen({ navigation }) {
           onPress={() => (last ? finish() : setStep(step + 1))}
         />
       </View>
-    </SafeAreaView>
+    </SafeView>
   );
 }
 

@@ -1,13 +1,12 @@
 // Shown only in a build made without the Supabase keys (EXPO_PUBLIC_SUPABASE_URL /
 // EXPO_PUBLIC_SUPABASE_ANON_KEY), instead of a sign-in that can never work.
 import { StyleSheet, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
-import { Txt } from "../ui/components";
+import { Txt, SafeView } from "../ui/components";
 import { colors, radii } from "../ui/theme";
 
 export default function ConfigMissingScreen() {
   return (
-    <SafeAreaView style={styles.screen}>
+    <SafeView style={styles.screen}>
       <View style={styles.body}>
         <Txt variant="kicker" style={{ color: colors.accent }}>
           Build setup
@@ -24,7 +23,7 @@ export default function ConfigMissingScreen() {
           </Txt>
         </View>
       </View>
-    </SafeAreaView>
+    </SafeView>
   );
 }
 

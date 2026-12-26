@@ -3,7 +3,7 @@
 // that gets typed. The code is sent to the server as `output`.
 export const OUTPUT_LANGUAGES = [
   { code: "en", name: "English", native: "English", group: "Popular" },
-  { code: "hinglish", name: "Hinglish", native: "Hinglish · Roman script", group: "Popular" },
+  { code: "hinglish", name: "Hinglish", native: "Hinglish · Roman script", hint: "Hindi + English in Roman letters", group: "Popular" },
   { code: "hi", name: "Hindi", native: "हिन्दी", group: "Indian" },
   { code: "bn", name: "Bengali", native: "বাংলা", group: "Indian" },
   { code: "ta", name: "Tamil", native: "தமிழ்", group: "Indian" },

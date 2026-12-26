@@ -92,7 +92,7 @@ export function AuthProvider({ children }) {
 
   const signOut = useCallback(async () => {
     setDevBypass(false);
-    await supabase.auth.signOut().catch(() => {});
+    await supabase?.auth.signOut().catch(() => {});
   }, []);
 
   const deleteAccount = useCallback(async () => {

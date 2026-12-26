@@ -30,7 +30,8 @@ const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
 // placeholder client instead, and let AuthContext show an actionable message.
 export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
 
-if (!isSupabaseConfigured) {
+// The UI-testing bypass build (EXPO_PUBLIC_DEV_BYPASS=1) runs without keys on purpose.
+if (!isSupabaseConfigured && process.env.EXPO_PUBLIC_DEV_BYPASS !== "1") {
   console.error(
     "Missing EXPO_PUBLIC_SUPABASE_URL / EXPO_PUBLIC_SUPABASE_ANON_KEY — see mobile/ENV_SETUP.md. " +
       "Sign-in is disabled until mobile/.env is set up."

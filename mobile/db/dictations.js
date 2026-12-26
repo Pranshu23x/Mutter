@@ -114,8 +114,9 @@ function upsert(item) {
        updated_at = $now,
        transcript = COALESCE($transcript, transcript),
        text = COALESCE($text, text),
-       status = $status,
-       error = $error,
+       -- a late "failed" (WAV settled before its result arrived) never undoes text we already have
+       status = CASE WHEN $status = 'failed' AND text IS NOT NULL THEN status ELSE $status END,
+       error = CASE WHEN $status = 'failed' AND text IS NOT NULL THEN error ELSE $error END,
        audio_uri = COALESCE($audio_uri, audio_uri),
        duration_ms = COALESCE($duration_ms, duration_ms),
        word_count = CASE WHEN $text IS NULL THEN word_count ELSE $word_count END`,
@@ -322,6 +323,9 @@ export function recoverInterruptedRetries() {
   getDb().runSync(
     "UPDATE dictations SET status = CASE WHEN text IS NULL THEN 'failed' ELSE 'done' END, error = CASE WHEN text IS NULL THEN 'Not sent. Tap retry to turn it into text.' ELSE NULL END WHERE status = 'retrying'"
   );
+  // A row that has its text is never "not sent" (an older import could mark it so when
+  // the recording settled before its result file arrived).
+  getDb().runSync("UPDATE dictations SET status = 'done', error = NULL WHERE status = 'failed' AND text IS NOT NULL");
 }
 
 // Sends a saved recording again. persona/outputLanguage default to the original ones,

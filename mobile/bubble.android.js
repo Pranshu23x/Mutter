@@ -11,6 +11,17 @@ const BUBBLE_SIZE_DP = 52;
 // The native side snaps it flush to the edge.
 const BUBBLE_TOP_GAP_DP = 140; // below the status bar and most app headers
 const DEFAULT_BUBBLE_OPACITY = 0.9;
+// A native check that throws or doesn't answer within 4 s gives `fallback`.
+const withTimeout = (promise, fallback, ms = 4000) =>
+  Promise.race([
+    Promise.resolve(promise).catch(() => fallback),
+    new Promise((resolve) => setTimeout(() => resolve(fallback), ms)),
+  ]);
+function savedOpacity() {
+  const raw = getSetting(KEYS.BUBBLE_OPACITY, null);
+  const value = Number(raw);
+  return raw !== null && Number.isFinite(value) ? Math.min(1, Math.max(0.25, value)) : DEFAULT_BUBBLE_OPACITY;
+}
 const DEFAULT_BUBBLE_OPTIONS = {
   size: BUBBLE_SIZE_DP,
   color: 0xFF0A0A0A,
@@ -72,23 +83,23 @@ async function buildBubbleOptions(opacity) {
 export function useFloatingBubbleController() {
   const [isShowing, setIsShowing] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
-  const [opacity, setOpacityState] = useState(DEFAULT_BUBBLE_OPACITY);
-  const [enabled, setEnabled] = useState(false);
+  // The user's own choices come straight from the phone's database, so they are right
+  // from the first frame even if a native permission check below is slow or fails.
+  const [opacity, setOpacityState] = useState(savedOpacity);
+  const [enabled, setEnabled] = useState(() => getSetting(KEYS.BUBBLE_ENABLED, false) === true);
   const [permissionState, setPermissionState] = useState("checking");
   const [textInputPermissionState, setTextInputPermissionState] = useState("checking");
 
   useEffect(() => {
     (async () => {
+      // null = the check didn't answer; leave that state to the next recheck.
       const [hasOverlayPermission, hasTextInputPermission] = await Promise.all([
-        FloatingBubble.hasPermission(),
-        FloatingBubble.hasTextInputPermission(),
+        withTimeout(FloatingBubble.hasPermission(), null),
+        withTimeout(FloatingBubble.hasTextInputPermission(), null),
       ]);
-      const parsedOpacity = Number(getSetting(KEYS.BUBBLE_OPACITY, null));
-      if (getSetting(KEYS.BUBBLE_OPACITY, null) !== null && Number.isFinite(parsedOpacity)) {
-        setOpacityState(Math.min(1, Math.max(0.25, parsedOpacity)));
-      }
-      setPermissionState(hasOverlayPermission ? "granted" : "denied");
-      setTextInputPermissionState(hasTextInputPermission ? "granted" : "denied");
+      if (hasOverlayPermission !== null) setPermissionState(hasOverlayPermission ? "granted" : "denied");
+      if (hasTextInputPermission !== null) setTextInputPermissionState(hasTextInputPermission ? "granted" : "denied");
+      if (hasOverlayPermission === null) return;
       const shouldEnable = hasOverlayPermission && getSetting(KEYS.BUBBLE_ENABLED, false) === true;
       setEnabled(shouldEnable);
       if (!shouldEnable || !hasTextInputPermission) {

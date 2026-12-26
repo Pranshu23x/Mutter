@@ -90,7 +90,7 @@ function Scratchpad() {
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
         multiline
-        placeholder="Tap here, then hold the bubble and talk. Any language, any mix."
+        placeholder="Tap here, then tap the bubble and talk. Any language, any mix."
         placeholderTextColor={colors.faint}
         selectionColor={colors.accent}
         cursorColor={colors.accent}
@@ -190,7 +190,7 @@ export default function HomeScreen() {
               <View style={{ flex: 1 }}>
                 <Txt variant="subheading">{on ? "Mutter is on" : "Mutter is off"}</Txt>
                 <Txt variant="small" style={{ marginTop: 2 }}>
-                  {on ? "Tap any text box, then hold the bubble and talk." : "Turn it on to talk in any app."}
+                  {on ? "Tap any text box, then tap the bubble and talk." : "Turn it on to talk in any app."}
                 </Txt>
               </View>
               {isAndroid ? <Toggle value={on} onChange={setOn} disabled={toggling || checking} /> : null}

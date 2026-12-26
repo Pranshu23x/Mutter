@@ -2,14 +2,14 @@
 // said, see every version, copy/share it, or send it again with another style or language.
 import { useEffect, useMemo, useState } from "react";
 import { Alert, Share, StyleSheet, View, Pressable, ScrollView } from "react-native";
-import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Animated, { FadeIn } from "react-native-reanimated";
 import { File } from "expo-file-system";
 import * as Clipboard from "expo-clipboard";
 import { ArrowLeft, Copy, Pause, Play, RotateCcw, Share2, Star, Trash2 } from "lucide-react-native";
 import { deleteDictation, listAttempts, setStarred, updateText, useDictation } from "../db/dictations";
 import { OUTPUT_LANGUAGES, PERSONAS, languageByCode } from "../config/languages";
-import { Button, Chips, IconButton, Kicker, PressScale, Segmented, Sheet, Txt, tap, useToast } from "../ui/components";
+import { Button, Chips, IconButton, Kicker, PressScale, Segmented, Sheet, Txt, tap, useToast, SafeView } from "../ui/components";
 import { Spinner } from "../ui/motion";
 import { PlayButton, dayLabel, timeLabel, useRetry } from "../ui/DictationRow";
 import { formatClock, usePlayer } from "../ui/player";
@@ -139,17 +139,20 @@ function RetrySheet({ visible, onClose, item }) {
   const [persona, setPersona] = useState(item.persona);
   const [language, setLanguage] = useState(item.output_language || "en");
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
   useEffect(() => {
     if (visible) {
       setPersona(item.persona);
       setLanguage(item.output_language || "en");
+      setError(null);
     }
   }, [visible, item.persona, item.output_language]);
+  // The recording's own language first; the order stays put while you pick.
   const languages = useMemo(() => {
-    const current = languageByCode(language);
+    const current = languageByCode(item.output_language || "en");
     const rest = OUTPUT_LANGUAGES.filter((entry) => entry.code !== current.code);
     return [current, ...rest].map((entry) => ({ value: entry.code, label: entry.name }));
-  }, [language]);
+  }, [item.output_language]);
   return (
     <Sheet visible={visible} onClose={onClose} title="Send it again">
       <Txt variant="small" style={{ marginTop: -6, marginBottom: 18 }}>
@@ -158,7 +161,12 @@ function RetrySheet({ visible, onClose, item }) {
       <Kicker>Style</Kicker>
       <Chips options={PERSONAS.map((p) => ({ value: p.key, label: p.title }))} value={persona} onChange={setPersona} style={{ marginBottom: 18, marginRight: -20 }} />
       <Kicker>Write it in</Kicker>
-      <Chips options={languages} value={language} onChange={setLanguage} style={{ marginBottom: 24, marginRight: -20 }} />
+      <Chips options={languages} value={language} onChange={setLanguage} style={{ marginBottom: error ? 14 : 24, marginRight: -20 }} />
+      {error ? (
+        <Txt variant="small" style={{ color: colors.accent, marginBottom: 14 }}>
+          Didn't go through: {error}
+        </Txt>
+      ) : null}
       <Button
         label="Retry"
         icon={RotateCcw}
@@ -168,7 +176,8 @@ function RetrySheet({ visible, onClose, item }) {
         loading={busy}
         onPress={async () => {
           setBusy(true);
-          const ok = await retry(item, { persona, outputLanguage: language });
+          setError(null);
+          const ok = await retry(item, { persona, outputLanguage: language, onError: setError });
           setBusy(false);
           if (ok) onClose();
         }}
@@ -196,11 +205,11 @@ export default function DictationScreen({ route, navigation }) {
 
   if (!item) {
     return (
-      <SafeAreaView style={styles.screen}>
+      <SafeView style={styles.screen}>
         <View style={styles.topBar}>
           <IconButton icon={ArrowLeft} onPress={() => navigation.goBack()} accessibilityLabel="Back" />
         </View>
-      </SafeAreaView>
+      </SafeView>
     );
   }
 
@@ -235,7 +244,7 @@ export default function DictationScreen({ route, navigation }) {
     ]);
 
   return (
-    <SafeAreaView style={styles.screen} edges={["top"]}>
+    <SafeView style={styles.screen} edges={["top"]}>
       <View style={styles.topBar}>
         <IconButton icon={ArrowLeft} onPress={() => navigation.goBack()} accessibilityLabel="Back" />
         <View style={{ flex: 1 }} />
@@ -365,7 +374,7 @@ export default function DictationScreen({ route, navigation }) {
       </View>
 
       <RetrySheet visible={retryOpen} onClose={() => setRetryOpen(false)} item={item} />
-    </SafeAreaView>
+    </SafeView>
   );
 }
 

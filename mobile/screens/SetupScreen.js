@@ -14,13 +14,12 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from "react-native-reanimated";
-import { SafeAreaView } from "react-native-safe-area-context";
 import { ArrowRight, Check, Globe, Keyboard as KeyboardIcon, Mic, MessageCircle, PartyPopper } from "lucide-react-native";
 import { useApp } from "../AppContext";
 import { KEYS, usePersistentState } from "../db/settings";
 import { OUTPUT_LANGUAGES, SPOKEN_LANGUAGES, languageByCode } from "../config/languages";
 import SettingsGuide from "./SettingsGuide";
-import { Button, Sheet, Txt, tap } from "../ui/components";
+import { Button, Sheet, Txt, tap, SafeView } from "../ui/components";
 import { Waveform } from "../ui/motion";
 import { colors, fonts, motion, radii } from "../ui/theme";
 
@@ -96,7 +95,7 @@ export default function SetupScreen({ onDone, reopened = false }) {
   }, [step, bubble.activateBubble]);
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <SafeView style={styles.safe}>
       <View style={styles.header}>
         <View style={styles.headerRow}>
           <Txt variant="kicker">{`Step ${index + 1} / ${STEPS.length}`}</Txt>
@@ -109,11 +108,14 @@ export default function SetupScreen({ onDone, reopened = false }) {
         <Progress index={index} />
       </View>
 
+      {/* A plain flex box owns the space under the header; each step slides in
+          inside it (absolute fill), so old and new steps can overlap mid-transition. */}
+      <View style={{ flex: 1 }}>
       <Animated.View
         key={step}
         entering={SlideInRight.duration(320).easing(motion.ease)}
         exiting={SlideOutLeft.duration(200)}
-        style={{ flex: 1 }}
+        style={StyleSheet.absoluteFill}
       >
         {step === "language" ? <LanguageStep onNext={next} /> : null}
         {step === "microphone" ? (
@@ -121,10 +123,10 @@ export default function SetupScreen({ onDone, reopened = false }) {
             icon={Mic}
             title="Let Mutter hear you"
             body="The microphone is only on while you dictate: from the tap on the bubble until you tap ✓."
-            guide={permissions.microphone === "denied" ? "microphoneSettings" : "microphone"}
-            hint={permissions.microphone === "denied" ? "Tap Permissions › Microphone › Allow only while using the app." : "Tap “While using the app”."}
+            guide={permissions.microphone === "blocked" ? "microphoneSettings" : "microphone"}
+            hint={permissions.microphone === "blocked" ? "Tap Permissions › Microphone › Allow only while using the app." : "Tap “While using the app”."}
             granted={granted}
-            cta={permissions.microphone === "denied" ? "Open settings" : "Allow microphone"}
+            cta={permissions.microphone === "blocked" ? "Open settings" : "Allow microphone"}
             onAllow={requestMicrophone}
             visual={<Waveform active={granted} bars={28} height={44} />}
           />
@@ -165,7 +167,8 @@ export default function SetupScreen({ onDone, reopened = false }) {
         ) : null}
         {step === "try" ? <TryStep onDone={onDone} permissionsReady={app.permissionsReady} /> : null}
       </Animated.View>
-    </SafeAreaView>
+      </View>
+    </SafeView>
   );
 }
 

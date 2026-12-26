@@ -20,7 +20,7 @@ import Animated, {
   withSpring,
   withTiming,
 } from "react-native-reanimated";
-import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Haptics from "expo-haptics";
 import { ChevronRight } from "lucide-react-native";
 import { colors, fonts, motion, radii, type } from "./theme";
@@ -291,9 +291,23 @@ export function Chips({ options, value, onChange, style }) {
   );
 }
 
+// A plain View padded by the safe-area insets. Used instead of the native
+// SafeAreaView, which on this React Native version laid a screen's first child out
+// over the next one (setup header and content overlapped).
+export function SafeView({ edges = ["top", "bottom", "left", "right"], style, children }) {
+  const insets = useSafeAreaInsets();
+  const pad = {
+    paddingTop: edges.includes("top") ? insets.top : 0,
+    paddingBottom: edges.includes("bottom") ? insets.bottom : 0,
+    paddingLeft: edges.includes("left") ? insets.left : 0,
+    paddingRight: edges.includes("right") ? insets.right : 0,
+  };
+  return <View style={[styles.screen, style, pad]}>{children}</View>;
+}
+
 export function Screen({ children, scroll = true, edges = ["top"], contentStyle, refreshControl, keyboardShouldPersistTaps }) {
   return (
-    <SafeAreaView style={styles.screen} edges={edges}>
+    <SafeView edges={edges}>
       {scroll ? (
         <ScrollView
           contentContainerStyle={[styles.screenContent, contentStyle]}
@@ -306,7 +320,7 @@ export function Screen({ children, scroll = true, edges = ["top"], contentStyle,
       ) : (
         <View style={[{ flex: 1 }, contentStyle]}>{children}</View>
       )}
-    </SafeAreaView>
+    </SafeView>
   );
 }
 

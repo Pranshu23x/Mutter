@@ -2,12 +2,11 @@
 import { useEffect, useState } from "react";
 import { Image, Linking, StyleSheet, View } from "react-native";
 import Animated, { FadeIn, FadeInDown, FadeOut, LinearTransition } from "react-native-reanimated";
-import { SafeAreaView } from "react-native-safe-area-context";
 import { ArrowLeft, ArrowRight, Lock, Smartphone } from "lucide-react-native";
 import { useAuth } from "../auth/AuthContext";
 import GoogleGlyph from "../components/GoogleGlyph";
 import { API_BASE_URL } from "../api.config";
-import { Button, IconButton, Kicker, Txt } from "../ui/components";
+import { Button, IconButton, Kicker, Txt, SafeView } from "../ui/components";
 import { DictationPill, WordReveal } from "../ui/motion";
 import { colors, motion, radii } from "../ui/theme";
 
@@ -114,7 +113,7 @@ export default function WelcomeScreen({ startAtSignIn = false, onSeen }) {
 
   if (step === "intro") {
     return (
-      <SafeAreaView style={styles.safe}>
+      <SafeView style={styles.safe}>
         <View style={styles.introTop}>
           <Image source={require("../assets/mutter-branding.png")} style={styles.brand} resizeMode="contain" />
           <Button
@@ -154,12 +153,12 @@ export default function WelcomeScreen({ startAtSignIn = false, onSeen }) {
             }}
           />
         </Animated.View>
-      </SafeAreaView>
+      </SafeView>
     );
   }
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <SafeView style={styles.safe}>
       <Animated.View entering={FadeIn.duration(motion.base)} style={{ flex: 1 }}>
         <View style={styles.introTop}>
           <IconButton icon={ArrowLeft} onPress={() => setStep("intro")} accessibilityLabel="Back" />
@@ -201,7 +200,7 @@ export default function WelcomeScreen({ startAtSignIn = false, onSeen }) {
           </Txt>
         </Animated.View>
       </Animated.View>
-    </SafeAreaView>
+    </SafeView>
   );
 }
 

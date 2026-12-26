@@ -1,11 +1,10 @@
 // The language Mutter types in. You can speak in any language; this only sets the output.
 import { useMemo, useState } from "react";
 import { SectionList, StyleSheet, TextInput, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
 import { ArrowLeft, Check, Search } from "lucide-react-native";
 import { KEYS, usePersistentState } from "../db/settings";
 import { OUTPUT_LANGUAGES } from "../config/languages";
-import { IconButton, Kicker, PageHeader, PressScale, Txt } from "../ui/components";
+import { IconButton, Kicker, PageHeader, PressScale, Txt, SafeView } from "../ui/components";
 import { colors, fonts, radii } from "../ui/theme";
 
 export default function LanguageScreen({ navigation }) {
@@ -21,7 +20,7 @@ export default function LanguageScreen({ navigation }) {
   }, [query]);
 
   return (
-    <SafeAreaView style={styles.screen} edges={["top"]}>
+    <SafeView style={styles.screen} edges={["top"]}>
       <SectionList
         sections={sections}
         keyExtractor={(item) => item.code}
@@ -69,9 +68,9 @@ export default function LanguageScreen({ navigation }) {
               <View style={[styles.row, first && styles.rowFirst, last && styles.rowLast, !first && styles.rowDivider]}>
                 <View style={{ flex: 1 }}>
                   <Txt variant="label">{item.name}</Txt>
-                  {item.native !== item.name ? (
+                  {item.hint || item.native !== item.name ? (
                     <Txt variant="meta" style={{ marginTop: 2 }}>
-                      {item.native}
+                      {item.hint || item.native}
                     </Txt>
                   ) : null}
                 </View>
@@ -85,7 +84,7 @@ export default function LanguageScreen({ navigation }) {
           );
         }}
       />
-    </SafeAreaView>
+    </SafeView>
   );
 }
 

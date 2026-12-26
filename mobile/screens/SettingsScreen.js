@@ -65,7 +65,7 @@ export default function SettingsScreen() {
       .catch(() => setStorage(null));
   }, []);
   useFocusEffect(refreshStorage);
-  useEffect(refreshStorage, [stats.total, refreshStorage]);
+  useEffect(refreshStorage, [stats.total, stats.failed, refreshStorage]);
 
   const missing = Object.values(permissions).filter((state) => state !== "granted" && state !== "checking").length;
   const opacity = OPACITY.reduce((best, option) =>
@@ -184,7 +184,7 @@ export default function SettingsScreen() {
           <Row
             icon={HardDrive}
             title="On this phone"
-            value={`${stats.total.toLocaleString()} · ${storage == null ? "…" : formatBytes(storage)}`}
+            value={`${(stats.total + (stats.failed || 0)).toLocaleString()} · ${storage == null ? "…" : formatBytes(storage)}`}
           />
           <Row icon={Trash2} title="Clear history" destructive onPress={clearAll} />
         </ListBlock>

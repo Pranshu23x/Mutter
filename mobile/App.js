@@ -1,6 +1,6 @@
 // Mutter: speak in your language, send it in clean text.
 // App shell: fonts, providers, the on-device database, first-run flow, and the main tabs.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState, PermissionsAndroid, Platform, StyleSheet, View, ActivityIndicator, Linking } from "react-native";
 import { NavigationContainer, DarkTheme, createNavigationContainerRef } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
@@ -101,6 +101,8 @@ function AppShell() {
   const [welcomeSeen, setWelcomeSeen] = usePersistentState(KEYS.WELCOME_SEEN, false);
   const [setupDone, setSetupDone] = usePersistentState(KEYS.SETUP_DONE, false);
   const [microphonePermissionState, setMicrophonePermissionState] = useState("checking");
+  const microphoneBlockedRef = useRef(false);
+  microphoneBlockedRef.current = microphonePermissionState === "blocked";
   const [setupOpen, setSetupOpen] = useState(false);
 
   // The bubble runs on its own (native service); keep its login, style and language current.
@@ -152,7 +154,10 @@ function AppShell() {
       return true;
     }
     const granted = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO).catch(() => false);
-    setMicrophonePermissionState(granted ? "granted" : "denied");
+    // check() is false both before the first ask and after a refusal. Keep "blocked"
+    // (the system will not show the prompt again) until the user grants it in Settings;
+    // otherwise "denied" means the in-app prompt can still be shown.
+    setMicrophonePermissionState((prev) => (granted ? "granted" : prev === "blocked" ? "blocked" : "denied"));
     return granted;
   }, []);
 
@@ -166,6 +171,10 @@ function AppShell() {
 
   const requestMicrophone = useCallback(async () => {
     if (Platform.OS !== "android") return;
+    if (microphoneBlockedRef.current) {
+      await Linking.openSettings();
+      return;
+    }
     setMicrophonePermissionState("requesting");
     try {
       const result = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO, {
@@ -175,7 +184,7 @@ function AppShell() {
         buttonNegative: "Not now",
       });
       if (result === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) {
-        setMicrophonePermissionState("denied");
+        setMicrophonePermissionState("blocked");
         await Linking.openSettings();
         return;
       }
