@@ -122,7 +122,12 @@ For the new phone app (on-phone SQLite history, retry any dictation, "Writes in"
 
 ## Non-code / external setup still required
 
-- **Deploy the Worker** (section 5) from the owner's Cloudflare account.
+- **Deploy the Worker** (section 5) from the owner's Cloudflare account:
+  `npm ci`, `npm run test:server` (12 checks with Supabase/Groq faked, no keys needed),
+  `npx wrangler login` as the account that owns `mutter-api`, then `npm run cf:deploy`.
+  The bundle was checked with `wrangler deploy --dry-run` on 26 Dec (3 MB, builds clean).
+  Until then the new app still works with the old server: history import gets the last
+  50 dictations, and an older dictation's recording says the server needs an update.
 - **CI keys for the phone build**: the fork's `Android build` workflow reads
   `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` from repository secrets
   (and `EXPO_PUBLIC_API_BASE_URL` from a variable, default the workers.dev URL). Without
