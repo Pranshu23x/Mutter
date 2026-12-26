@@ -15,7 +15,10 @@ on:
         type: boolean
         default: false
   push:
-    branches: ["redesign/**"]
+    branches: ["master", "redesign/**"]
+    paths: ["mobile/**", ".github/workflows/android-build.yml"]
+  # Pull requests from forks get no secrets, so their APK shows the setup screen.
+  pull_request:
     paths: ["mobile/**", ".github/workflows/android-build.yml"]
 
 concurrency:
