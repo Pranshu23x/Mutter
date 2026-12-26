@@ -9,7 +9,8 @@
     "dev": "nodemon server.js",
     "cf:dev": "wrangler dev",
     "cf:deploy": "wrangler deploy",
-    "agent:demo": "node scripts/agent-demo.mjs"
+    "agent:demo": "node scripts/agent-demo.mjs",
+    "test:server": "node --experimental-test-module-mocks --test test/"
   },
   "keywords": [],
   "author": "",
