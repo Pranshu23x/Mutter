@@ -123,7 +123,8 @@ For the new phone app (on-phone SQLite history, retry any dictation, "Writes in"
 ## Non-code / external setup still required
 
 - **Deploy the Worker** (section 5) from the owner's Cloudflare account:
-  `npm ci`, `npm run test:server` (12 checks with Supabase/Groq faked, no keys needed),
+  `npm ci`, `npm run test:server` (15 checks with Supabase/Sarvam/Groq faked, no keys needed;
+  they include the phone's exact upload with `output=hi`),
   `npx wrangler login` as the account that owns `mutter-api`, then `npm run cf:deploy`.
   The bundle was checked with `wrangler deploy --dry-run` on 26 Dec (3 MB, builds clean).
   Until then the new app still works with the old server: history import gets the last

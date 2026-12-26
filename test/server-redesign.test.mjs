@@ -67,28 +67,101 @@ mock.module(url("db/supabase.js"), {
     },
     storage: {
       from: (bucket) => ({
+        upload: async (p) => {
+          dbCalls.push(["upload", bucket, p]);
+          return { error: null };
+        },
         createSignedUrl: async (p, ttl) => ({ data: { signedUrl: `https://signed/${bucket}/${p}?ttl=${ttl}` }, error: null }),
       }),
     },
   } },
 });
+const signedIn = (req, _res, next) => {
+  req.user = { id: "user-1", user_metadata: {} };
+  next();
+};
 mock.module(url("middleware/auth.js"), {
+  namedExports: { authenticate: signedIn, authenticateDictation: signedIn },
+});
+mock.module(url("middleware/wordLimiter.js"), {
   namedExports: {
-    authenticate: (req, _res, next) => {
-      req.user = { id: "user-1" };
+    checkWordLimit: (req, _res, next) => {
+      req.wordUsage = 0;
       next();
+    },
+  },
+});
+let usageUpdates = [];
+mock.module(url("db/wordUsage.js"), {
+  namedExports: {
+    getTodayUsage: async () => 0,
+    updateTodayUsage: async (userId, words) => usageUpdates.push([userId, words]),
+  },
+});
+
+// Sarvam's streaming socket, as transcribeViaWebSocket drives it: one "data"
+// message with the transcript after the audio is flushed.
+let sarvamTranscript = "can you send me the report by thursday no wait friday";
+let sarvamAudioBytes = 0;
+mock.module(url("node_modules/sarvamai/dist/esm/index.mjs"), {
+  namedExports: {
+    SarvamAIClient: class {
+      constructor() {
+        this.speechToTextTranslateStreaming = {
+          connect: async () => {
+            const handlers = {};
+            return {
+              on: (event, cb) => (handlers[event] = cb),
+              waitForOpen: async () => {},
+              translate: ({ audio }) => (sarvamAudioBytes = Buffer.from(audio, "base64").length),
+              flush: () =>
+                setTimeout(
+                  () => handlers.message?.({ type: "data", data: { transcript: sarvamTranscript, language_probability: 0.9 } }),
+                  10
+                ),
+              close: () => {},
+            };
+          },
+        };
+      }
     },
   },
 });
 
 const express = requireFromRepo("express");
 const { default: translations } = await import(url("routes/translations.js"));
+const { default: speechRoutes } = await import(url("services/speech.js"));
 const persona = await import(url("services/persona.js"));
 
 const app = express();
 app.use("/api/translations", translations);
+app.use("/api", speechRoutes);
 const server = app.listen(0);
 const base = `http://127.0.0.1:${server.address().port}/api/translations`;
+const apiBase = `http://127.0.0.1:${server.address().port}/api`;
+
+// The phone's upload: a 16 kHz mono WAV as "file", with "persona" and "output" fields.
+function phoneUpload({ persona = "Work", output } = {}) {
+  const samples = 16000;
+  const wav = Buffer.alloc(44 + samples * 2);
+  wav.write("RIFF", 0);
+  wav.writeUInt32LE(36 + samples * 2, 4);
+  wav.write("WAVEfmt ", 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(16000, 24);
+  wav.writeUInt32LE(32000, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write("data", 36);
+  wav.writeUInt32LE(samples * 2, 40);
+  const form = new FormData();
+  form.append("file", new Blob([wav], { type: "audio/wav" }), "recording.wav");
+  form.append("persona", persona);
+  if (output) form.append("output", output);
+  return fetch(`${apiBase}/speech-to-text-translate`, { method: "POST", body: form });
+}
 test.after(() => server.close());
 
 const call = (name) => dbCalls.find((c) => c[0] === name);
@@ -195,4 +268,47 @@ test("rewrite: English output makes exactly one (cleanup) call", async () => {
   groqReply = async () => "Send it by Friday.";
   assert.equal(await persona.rewrite("send it by thursday no wait friday", { outputLanguage: "en" }), "Send it by Friday.");
   assert.equal(groqCalls.length, 1);
+});
+
+test("upload with output=hi: cleaned, translated, and saved as Hindi", async () => {
+  groqCalls = [];
+  dbCalls = [];
+  usageUpdates = [];
+  dbResult = () => ({ data: { id: 77 }, error: null });
+  groqReply = async (args) =>
+    /professional translator/.test(args.messages[0].content)
+      ? "क्या आप शुक्रवार तक रिपोर्ट भेज सकते हैं?"
+      : "Can you send me the report by Friday?";
+  const res = await phoneUpload({ persona: "Work", output: "hi" });
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  // Exactly the fields the phone reads (mobile/db/dictations.js retryDictation).
+  assert.equal(data.transcript, "can you send me the report by thursday no wait friday");
+  assert.equal(data.parsedOutput, "क्या आप शुक्रवार तक रिपोर्ट भेज सकते हैं?");
+  assert.equal(data.outputLanguage, "hi");
+  assert.ok(sarvamAudioBytes > 32000, `audio reached the speech service (${sarvamAudioBytes} bytes)`);
+  assert.equal(groqCalls.length, 2);
+  assert.deepEqual(usageUpdates, [["user-1", 11]]); // words spoken count against the daily limit
+  await new Promise((r) => setTimeout(r, 50));
+  const insert = dbCalls.find((c) => c[0] === "insert");
+  assert.equal(insert[1].language_code, "hi");
+  assert.equal(insert[1].translated_text, "क्या आप शुक्रवार तक रिपोर्ट भेज सकते हैं?");
+  assert.ok(dbCalls.some((c) => c[0] === "upload" && c[1] === "audio-recordings"), "recording kept on the account");
+});
+
+test("upload with no output field stays English (older app versions)", async () => {
+  groqCalls = [];
+  dbCalls = [];
+  groqReply = async () => "Can you send me the report by Friday?";
+  const res = await phoneUpload({ persona: "Email" });
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  assert.equal(data.parsedOutput, "Can you send me the report by Friday?");
+  assert.equal(data.outputLanguage, "en");
+  assert.equal(groqCalls.length, 1);
+});
+
+test("upload rejects an unknown style", async () => {
+  const res = await phoneUpload({ persona: "Poetry", output: "fr" });
+  assert.equal(res.status, 400);
 });
