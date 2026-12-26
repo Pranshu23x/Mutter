@@ -436,11 +436,16 @@ export async function ensureLocalAudio(item, token) {
   const response = await fetch(`${API_BASE_URL}/api/translations/${encodeURIComponent(item.remote_id)}/audio`, {
     headers: { Authorization: `Bearer ${token}` },
   });
-  const data = await response.json().catch(() => ({}));
-  if (response.status === 404) {
+  const data = (await response.json().catch(() => null)) || {};
+  if (response.status === 404 && data.error) {
+    // The server answered for this dictation: nothing was saved with it.
     getDb().runSync("UPDATE dictations SET remote_audio = 0 WHERE id = ?", item.id);
     notifyChange("dictations");
-    throw new Error(data.error || "There is no recording for this one");
+    throw new Error(data.error);
+  }
+  if (response.status === 404) {
+    // A server from before this version has no route for it yet; keep the row as it is.
+    throw new Error("This recording is on your account, but the Mutter server needs an update to send it");
   }
   if (!response.ok || !data.url) throw new Error(data.error || "Couldn't get the recording. Try again");
   await FileSystem.makeDirectoryAsync(HISTORY_DIR, { intermediates: true }).catch(() => {});
