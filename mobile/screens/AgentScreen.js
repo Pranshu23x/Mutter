@@ -9,7 +9,7 @@ import { colors, fonts, radii } from "../ui/theme";
 
 const STATE_LABEL = { running: "Running", done: "Done", failed: "Didn't finish", waiting: "Needs you" };
 const STATE_COLOR = { running: colors.text, done: colors.success, failed: colors.danger, waiting: colors.accent };
-const SOURCE_LABEL = { voice: "Voice", app: "App", schedule: "Scheduled" };
+const SOURCE_LABEL = { voice: "Voice", app: "App", schedule: "Scheduled", dictation: "Dictation", history: "History" };
 const pad = (n) => String(n).padStart(2, "0");
 const AGENT_APK_URL = "https://mutter-agent.pranshukr006.workers.dev/mutter-agent.apk";
 
@@ -39,6 +39,7 @@ export default function AgentScreen({ navigation }) {
   const [tasks, setTasks] = useState([]);
   const [schedules, setSchedules] = useState([]);
   const [pinned, setPinned] = useState(false);
+  const [offer, setOffer] = useState(true);
   const [command, setCommand] = useState("");
   const [schedCommand, setSchedCommand] = useState("");
   const [schedTime, setSchedTime] = useState("");
@@ -56,6 +57,7 @@ export default function AgentScreen({ navigation }) {
   useEffect(() => {
     refresh();
     Agent.isPinned().then(setPinned);
+    Agent.isOfferOn().then(setOffer);
     const timer = setInterval(refresh, 1500);
     return () => clearInterval(timer);
   }, [refresh]);
@@ -93,6 +95,11 @@ export default function AgentScreen({ navigation }) {
     setPinned(!pinned);
   };
 
+  const toggleOffer = async () => {
+    await Agent.setOfferOn(!offer);
+    setOffer(!offer);
+  };
+
   return (
     <Screen>
       <View style={{ paddingTop: 8 }}>
@@ -120,6 +127,11 @@ export default function AgentScreen({ navigation }) {
           title="Keep the bubble on screen"
           subtitle="Hold it to give the agent a task from any app, not only over text boxes."
           right={<Toggle value={pinned} onChange={togglePinned} />}
+        />
+        <Row
+          title="Offer “Do it” after dictating"
+          subtitle="For 5 s after a dictation, tap Do it beside the bubble and the agent does it."
+          right={<Toggle value={offer} onChange={toggleOffer} />}
         />
       </ListBlock>
 

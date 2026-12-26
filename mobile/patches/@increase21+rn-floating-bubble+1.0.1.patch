@@ -322,7 +322,7 @@ index 0000000..d47eeeb
 +    }
 +}
 diff --git a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleModule.kt b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleModule.kt
-index 39c15a4..a2a47df 100644
+index 39c15a4..f3616ac 100644
 --- a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleModule.kt
 +++ b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleModule.kt
 @@ -1,10 +1,12 @@
@@ -412,7 +412,7 @@ index 39c15a4..a2a47df 100644
      }
  
      @ReactMethod
-@@ -99,6 +138,89 @@ class FloatingBubbleModule(
+@@ -99,6 +138,102 @@ class FloatingBubbleModule(
          promise.resolve(hasOverlayPermission())
      }
  
@@ -442,10 +442,23 @@ index 39c15a4..a2a47df 100644
 +        }
 +    }
 +
++    /** [source] is where the task came from, shown in the agent's task list ("app", "history"). */
 +    @ReactMethod
-+    fun agentRun(command: String, promise: Promise) {
++    fun agentRun(command: String, source: String, promise: Promise) {
 +        promise.resolve(FloatingBubbleService.sendToAgent(reactContext, "RUN",
-+            Bundle().apply { putString("command", command); putString("source", "app") }))
++            Bundle().apply { putString("command", command); putString("source", source.ifBlank { "app" }) }))
++    }
++
++    /** The "Do it" chip beside the bubble after each dictation (hands it to the agent instead). */
++    @ReactMethod
++    fun setAgentOffer(on: Boolean, promise: Promise) {
++        FloatingBubbleService.setAgentOffer(reactContext, on)
++        promise.resolve(null)
++    }
++
++    @ReactMethod
++    fun isAgentOfferOn(promise: Promise) {
++        promise.resolve(FloatingBubbleService.isAgentOfferOn(reactContext))
 +    }
 +
 +    @ReactMethod
@@ -502,7 +515,7 @@ index 39c15a4..a2a47df 100644
      /**
       * Opens the system "Display over other apps" settings page.
       *
-@@ -114,14 +236,17 @@ class FloatingBubbleModule(
+@@ -114,14 +249,17 @@ class FloatingBubbleModule(
          }
  
          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -521,7 +534,7 @@ index 39c15a4..a2a47df 100644
                  ?: run {
                      pendingPermissionPromise = null
                      promise.reject("NO_ACTIVITY", "No current activity found.")
-@@ -150,16 +275,59 @@ class FloatingBubbleModule(
+@@ -150,16 +288,59 @@ class FloatingBubbleModule(
          reactContext.removeLifecycleEventListener(this)
      }
  
@@ -582,7 +595,7 @@ index 39c15a4..a2a47df 100644
      private fun isBubbleServiceRunning(): Boolean {
          val manager = reactContext.getSystemService(Context.ACTIVITY_SERVICE)
 diff --git a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleService.kt b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleService.kt
-index 856d4d7..21cca6e 100644
+index 856d4d7..1dd23a6 100644
 --- a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleService.kt
 +++ b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleService.kt
 @@ -1,51 +1,89 @@
@@ -686,7 +699,7 @@ index 856d4d7..21cca6e 100644
      // -------------------------------------------------------------------------
      // Companion / constants
      // -------------------------------------------------------------------------
-@@ -56,11 +94,236 @@ class FloatingBubbleService : Service() {
+@@ -56,11 +94,259 @@ class FloatingBubbleService : Service() {
          const val EXTRA_ICON              = "icon"
          const val EXTRA_INITIAL_X         = "initialX"
          const val EXTRA_INITIAL_Y         = "initialY"
@@ -718,6 +731,13 @@ index 856d4d7..21cca6e 100644
 +        /** Language the cleaned text is written in ("en" = English, the default). */
 +        private const val PREF_VOICE_OUTPUT = "voiceOutput"
 +        private const val PREF_AGENT_PINNED = "agentPinned"
++        /** Offer "Do it" (hand the dictation to Mutter Agent) for a few seconds after each dictation lands. */
++        private const val PREF_AGENT_OFFER = "agentOffer"
++        private const val AGENT_OFFER_MS = 5_000L
++        /** "Agent in 3 · Undo" before a dictation runs as a task. */
++        private const val AGENT_UNDO_SECONDS = 3
++        private const val AGENT_DOWNLOAD_URL = "https://mutter-agent.pranshukr006.workers.dev/mutter-agent.apk"
++        private const val CHIP_HEIGHT_DP = 34
 +        // Dropping the bubble on the target that appears while dragging hides it this long (Wispr: 10 min).
 +        private const val PREF_PAUSED_UNTIL = "pausedUntil"
 +        private const val PAUSE_MS = 10 * 60 * 1000L
@@ -907,6 +927,22 @@ index 856d4d7..21cca6e 100644
 +        fun isAgentPinned(context: Context): Boolean =
 +            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean(PREF_AGENT_PINNED, false)
 +
++        /** "Do it" after a dictation: on unless turned off on the Agent screen. */
++        fun setAgentOffer(context: Context, on: Boolean) {
++            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putBoolean(PREF_AGENT_OFFER, on).apply()
++        }
++
++        fun isAgentOfferOn(context: Context): Boolean =
++            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean(PREF_AGENT_OFFER, true)
++
++        /** Called by the keyboard watcher once a dictation is typed into the box: offer "Do it" beside the bubble. */
++        fun dictationLanded() {
++            onMain { instance?.offerAgentTask() }
++        }
++
++        private fun agentInstalled(context: Context): Boolean =
++            try { context.packageManager.getPackageInfo(AGENT_PACKAGE, 0); true } catch (_: Exception) { false }
++
 +        fun hideForTextInput(context: Context) {
 +            if (dictating || isAgentPinned(context)) return
 +            hiddenByTimeout = false
@@ -923,7 +959,7 @@ index 856d4d7..21cca6e 100644
      }
  
      // -------------------------------------------------------------------------
-@@ -68,15 +331,64 @@ class FloatingBubbleService : Service() {
+@@ -68,15 +354,64 @@ class FloatingBubbleService : Service() {
      // -------------------------------------------------------------------------
  
      private var windowManager: WindowManager?       = null
@@ -990,7 +1026,7 @@ index 856d4d7..21cca6e 100644
  
      // -------------------------------------------------------------------------
      // Service lifecycle
-@@ -86,28 +398,57 @@ class FloatingBubbleService : Service() {
+@@ -86,28 +421,57 @@ class FloatingBubbleService : Service() {
  
      override fun onCreate() {
          super.onCreate()
@@ -1051,7 +1087,7 @@ index 856d4d7..21cca6e 100644
          removeBubble()
      }
  
-@@ -118,13 +459,108 @@ class FloatingBubbleService : Service() {
+@@ -118,13 +482,108 @@ class FloatingBubbleService : Service() {
      private fun setupBubble() {
          windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
  
@@ -1069,8 +1105,9 @@ index 856d4d7..21cca6e 100644
 +            alpha = bubbleOpacity
 +            isSoundEffectsEnabled = false
 +            isHapticFeedbackEnabled = false
-+        }
-+
+         }
+ 
+-        bubbleView!!.setImageBitmap(resolveIcon(sizePx))
 +        // --- Idle: squircle with a static waveform-bars glyph ---
 +        idleWaveform = WaveformView(this, barCount = 5, barColor = Color.parseColor(COLOR_INK)).apply {
 +            setStaticLevels(0.45f, 0.75f, 1.0f, 0.7f, 0.4f)
@@ -1146,9 +1183,8 @@ index 856d4d7..21cca6e 100644
 +            background = circleBackground(COLOR_INK)
 +            elevation = 2f
 +            addView(finishGlyph, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-         }
- 
--        bubbleView!!.setImageBitmap(resolveIcon(sizePx))
++        }
++
 +        activeRow = LinearLayout(this).apply {
 +            orientation = LinearLayout.HORIZONTAL
 +            gravity = Gravity.CENTER_VERTICAL
@@ -1165,7 +1201,7 @@ index 856d4d7..21cca6e 100644
  
          val windowType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
              WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-@@ -132,107 +568,963 @@ class FloatingBubbleService : Service() {
+@@ -132,107 +591,1152 @@ class FloatingBubbleService : Service() {
              @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
  
          params = WindowManager.LayoutParams(
@@ -1201,6 +1237,7 @@ index 856d4d7..21cca6e 100644
      }
  
      private fun removeBubble() {
++        if (agentChip != null) { if (chipState == ChipState.COUNTDOWN) undoAgentTask() else removeAgentChip() }
 +        pauseTarget?.let { try { windowManager?.removeView(it) } catch (_: Exception) {} }
 +        pauseTarget = null
 +        pauseCircle = null
@@ -1382,6 +1419,7 @@ index 856d4d7..21cca6e 100644
 +
 +    /** Idle squircle -> [cancel · waveform · finish], on the same frame (Wispr: "expands instantly"). */
 +    private fun beginListening() {
++        if (agentChip != null) { if (chipState == ChipState.COUNTDOWN) undoAgentTask() else removeAgentChip() }
 +        closePendingFile(delete = false)
 +        pendingPath = null // a new dictation never deletes an earlier failed one
 +        bubbleMode = BubbleMode.LISTENING
@@ -1681,6 +1719,7 @@ index 856d4d7..21cca6e 100644
 +        if (concealed || bubbleMode != BubbleMode.IDLE) return
 +        concealed = true
 +        BubbleTiming.log { "conceal" }
++        if (agentChip != null && (chipState == ChipState.OFFER || chipState == ChipState.INSTALL)) removeAgentChip()
 +        snapAnimator?.cancel()
 +        hidePauseTarget()
 +        view.animate().cancel()
@@ -2088,6 +2127,8 @@ index 856d4d7..21cca6e 100644
 +                        setLabel(when { command.isEmpty() -> "Didn't catch that"; sent -> "Agent: on it"; else -> "Install Mutter Agent" })
 +                        mainHandler.postDelayed({ collapseAfterProcessing() }, if (sent) 900L else 1800L)
 +                    } else if (translated != null) {
++                        // What was said, not the rewrite: if it becomes an agent task ("Do it"), it keeps the user's words.
++                        lastDictationWords = transcript.ifBlank { translated }
 +                        sendBroadcast(Intent(MutterTextInputAccessibilityService.ACTION_TRANSLATION_READY).apply {
 +                            setPackage(packageName)
 +                            putExtra(MutterTextInputAccessibilityService.EXTRA_TRANSLATION, translated)
@@ -2122,10 +2163,6 @@ index 856d4d7..21cca6e 100644
 -        val size   = minOf(src.width, src.height)
 -        val output = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
 -        val canvas = Canvas(output)
--
--        // Draw a solid white circle as a mask
--        val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG)
--        canvas.drawCircle(size / 2f, size / 2f, size / 2f, maskPaint)
 +    private fun handleStreamFailure(message: String, canRetry: Boolean = false) {
 +        stopAudioCapture() // the mic now starts before the connect, so a failed connect must release it
 +        closePendingFile(delete = false) // keeps the path: a later pill retry still records its result
@@ -2138,17 +2175,11 @@ index 856d4d7..21cca6e 100644
 +        mainHandler.postDelayed(collapseAfterFailure, if (retryable) RETRY_OFFER_MS else 2200L)
 +        streamSocket = null
 +    }
- 
--        // Draw the source bitmap restricted to the circle
--        val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
--            xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
--        }
--        canvas.drawBitmap(src, 0f, 0f, imagePaint)
++
 +    /** True while a failed dictation's recording can be sent again by tapping the pill. */
 +    private var retryable = false
 +    private val collapseAfterFailure = Runnable { retryable = false; collapseAfterProcessing() }
- 
--        return output
++
 +    /** Tap on a failed dictation: send the saved recording again, the same way as the upload fallback. */
 +    private fun retryDictation() {
 +        retryable = false
@@ -2157,11 +2188,206 @@ index 856d4d7..21cca6e 100644
 +        setLabel("Retrying…")
 +        streamResultReceived = false
 +        uploadRecording()
++    }
++
++    // -------------------------------------------------------------------------
++    // "Do it": for a few seconds after a dictation lands, a chip beside the idle bubble hands the
++    // words to Mutter Agent instead. Tap it and the text leaves the box, "Agent in 3 · Undo" counts
++    // down, then the task runs. The chip is its own small window, so tapping the bubble itself still
++    // starts the next dictation, and dictating several times in a row never turns into a task.
++    // -------------------------------------------------------------------------
++
++    private enum class ChipState { OFFER, COUNTDOWN, SENT, INSTALL }
+ 
+-        // Draw a solid white circle as a mask
+-        val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+-        canvas.drawCircle(size / 2f, size / 2f, size / 2f, maskPaint)
++    /** The words of the dictation being typed into the box, until it lands (see offerAgentTask). */
++    private var lastDictationWords: String? = null
++    private var agentChip: TextView? = null
++    private var agentChipParams: WindowManager.LayoutParams? = null
++    private var chipState = ChipState.OFFER
++    private var chipCommand = ""
++    private var chipSecondsLeft = 0
++    /** True when "Do it" took the text out of the box, so Undo puts it back. */
++    private var chipTookText = false
++    private val chipTimeout = Runnable { removeAgentChip() }
++    private val chipTick = Runnable { tickAgentCountdown() }
+ 
+-        // Draw the source bitmap restricted to the circle
+-        val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+-            xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
++    private fun offerAgentTask() {
++        val words = lastDictationWords?.trim().orEmpty()
++        lastDictationWords = null
++        if (words.isEmpty() || !isAgentOfferOn(this)) return
++        if (bubbleView == null || concealed || bubbleMode != BubbleMode.IDLE) return
++        if (agentChip != null && chipState == ChipState.COUNTDOWN) return // one task at a time
++        chipCommand = words.take(500) // the agent's own limit
++        showAgentChip(ChipState.OFFER)
++        BubbleTiming.log { "agent offer" }
++        mainHandler.removeCallbacks(chipTimeout)
++        mainHandler.postDelayed(chipTimeout, AGENT_OFFER_MS)
++    }
++
++    private fun onAgentChipTap() {
++        when (chipState) {
++            ChipState.OFFER -> {
++                mainHandler.removeCallbacks(chipTimeout)
++                if (!agentInstalled(this)) {
++                    showAgentChip(ChipState.INSTALL)
++                    mainHandler.postDelayed(chipTimeout, 4_000L)
++                    return
++                }
++                chipTookText = MutterTextInputAccessibilityService.takeBackDictation()
++                chipSecondsLeft = AGENT_UNDO_SECONDS
++                showAgentChip(ChipState.COUNTDOWN)
++                mainHandler.postDelayed(chipTick, 1_000L)
++            }
++            ChipState.COUNTDOWN -> undoAgentTask()
++            ChipState.INSTALL -> {
++                removeAgentChip()
++                runCatching {
++                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(AGENT_DOWNLOAD_URL)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
++                }
++            }
++            ChipState.SENT -> removeAgentChip()
+         }
+-        canvas.drawBitmap(src, 0f, 0f, imagePaint)
++    }
+ 
+-        return output
++    private fun tickAgentCountdown() {
++        if (agentChip == null || chipState != ChipState.COUNTDOWN) return
++        chipSecondsLeft -= 1
++        if (chipSecondsLeft > 0) {
++            showAgentChip(ChipState.COUNTDOWN)
++            mainHandler.postDelayed(chipTick, 1_000L)
++            return
++        }
++        val sent = sendToAgent(this, "RUN", android.os.Bundle().apply {
++            putString("command", chipCommand)
++            putString("source", "dictation")
++        })
++        Log.d(debugTag, "agent task from a dictation: sent=$sent")
++        if (!sent) {
++            // Uninstalled meanwhile: the words go back where they were.
++            if (chipTookText) MutterTextInputAccessibilityService.putBackDictation()
++            chipTookText = false
++            showAgentChip(ChipState.INSTALL)
++            mainHandler.postDelayed(chipTimeout, 4_000L)
++            return
++        }
++        chipTookText = false
++        showAgentChip(ChipState.SENT)
++        mainHandler.postDelayed(chipTimeout, 1_200L)
      }
  
 -    /** Scales [src] to exactly [targetPx] × [targetPx]. */
 -    private fun scaleBitmap(src: Bitmap, targetPx: Int): Bitmap =
 -        Bitmap.createScaledBitmap(src, targetPx, targetPx, true)
++    /** Undo (or a new dictation) during the countdown: nothing runs and the text goes back in the box. */
++    private fun undoAgentTask() {
++        mainHandler.removeCallbacks(chipTick)
++        if (chipTookText) MutterTextInputAccessibilityService.putBackDictation()
++        chipTookText = false
++        removeAgentChip()
++    }
+ 
+-    // -------------------------------------------------------------------------
+-    // Touch handling
+-    // -------------------------------------------------------------------------
++    private fun showAgentChip(state: ChipState) {
++        val manager = windowManager ?: return
++        chipState = state
++        val chip = agentChip ?: TextView(this).apply {
++            textSize = 13f
++            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
++            gravity = Gravity.CENTER
++            maxLines = 1
++            includeFontPadding = false
++            setPadding(dp2px(14), 0, dp2px(14), 0)
++            isSoundEffectsEnabled = false
++            setOnClickListener { onAgentChipTap() }
++        }
++        val accent = Color.parseColor(COLOR_ACCENT)
++        when (state) {
++            ChipState.OFFER -> {
++                chip.text = "Do it"
++                chip.setTextColor(Color.parseColor(COLOR_ON_ACCENT))
++                chip.background = pillBackground(COLOR_ACCENT, CHIP_HEIGHT_DP)
++                chip.contentDescription = "Do it: hand this to Mutter Agent"
++            }
++            ChipState.COUNTDOWN -> {
++                val prefix = "Agent in $chipSecondsLeft \u00b7 "
++                chip.text = android.text.SpannableString(prefix + "Undo").apply {
++                    setSpan(android.text.style.ForegroundColorSpan(accent), prefix.length, length, 0)
++                }
++                chip.setTextColor(Color.parseColor(COLOR_INK))
++                chip.background = pillBackground(COLOR_SURFACE, CHIP_HEIGHT_DP)
++                chip.contentDescription = "Mutter Agent starts in $chipSecondsLeft. Tap to undo."
++            }
++            ChipState.SENT -> {
++                chip.text = "Agent: on it"
++                chip.setTextColor(Color.parseColor(COLOR_INK))
++                chip.background = pillBackground(COLOR_SURFACE, CHIP_HEIGHT_DP)
++                chip.contentDescription = chip.text
++            }
++            ChipState.INSTALL -> {
++                chip.text = "Get Mutter Agent"
++                chip.setTextColor(accent)
++                chip.background = pillBackground(COLOR_SURFACE, CHIP_HEIGHT_DP)
++                chip.contentDescription = chip.text
++            }
++        }
++        val windowType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
++            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
++        else
++            @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
++        val layout = agentChipParams ?: WindowManager.LayoutParams(
++            WindowManager.LayoutParams.WRAP_CONTENT,
++            dp2px(CHIP_HEIGHT_DP),
++            windowType,
++            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
++            PixelFormat.TRANSLUCENT
++        ).also { noMoveAnimation(it) }
++        placeAgentChip(layout)
++        try {
++            if (agentChip == null) manager.addView(chip, layout) else manager.updateViewLayout(chip, layout)
++            agentChip = chip
++            agentChipParams = layout
++        } catch (error: Exception) {
++            Log.w(debugTag, "could not show the agent chip", error)
++        }
++    }
++
++    /** Beside the bubble on its screen side, centred on it. */
++    private fun placeAgentChip(layout: WindowManager.LayoutParams) {
++        val bubble = params ?: return
++        val gap = dp2px(8)
++        val screenWidth = resources.displayMetrics.widthPixels
++        layout.gravity = Gravity.TOP or (if (anchoredToLeft) Gravity.START else Gravity.END)
++        // With END gravity, x is the distance from the right edge of the screen.
++        layout.x = if (anchoredToLeft) bubble.x + bubble.width + gap else screenWidth - bubble.x + gap
++        layout.y = bubble.y + (bubble.height - dp2px(CHIP_HEIGHT_DP)) / 2
++    }
++
++    private fun repositionAgentChip() {
++        val chip = agentChip ?: return
++        val layout = agentChipParams ?: return
++        placeAgentChip(layout)
++        runCatching { windowManager?.updateViewLayout(chip, layout) }
++    }
++
++    private fun removeAgentChip() {
++        mainHandler.removeCallbacks(chipTimeout)
++        mainHandler.removeCallbacks(chipTick)
++        agentChip?.let { chip -> runCatching { windowManager?.removeView(chip) } }
++        agentChip = null
++        agentChipParams = null
++        chipState = ChipState.OFFER
++    }
++
 +    /**
 +     * Sizes the overlay window to the new shape in one step: the docked edge stays pinned and the
 +     * vertical centre stays put. One window update per state change, never one per frame.
@@ -2178,16 +2404,13 @@ index 856d4d7..21cca6e 100644
 +        layout.y = (centerY - height / 2).coerceIn(0, (screenHeight - height).coerceAtLeast(0))
 +        safeUpdateLayout()
 +    }
- 
--    // -------------------------------------------------------------------------
--    // Touch handling
--    // -------------------------------------------------------------------------
++
 +    private fun lerp(start: Int, end: Int, progress: Float): Int =
 +        (start + (end - start) * progress).roundToInt()
  
      private fun attachTouchListener() {
          var downParamsX = 0
-@@ -240,34 +1532,120 @@ class FloatingBubbleService : Service() {
+@@ -240,34 +1744,120 @@ class FloatingBubbleService : Service() {
          var downRawX    = 0f
          var downRawY    = 0f
          var isDragging  = false
@@ -2313,7 +2536,7 @@ index 856d4d7..21cca6e 100644
                      true
                  }
  
-@@ -276,50 +1654,187 @@ class FloatingBubbleService : Service() {
+@@ -276,48 +1866,186 @@ class FloatingBubbleService : Service() {
          }
      }
  
@@ -2506,8 +2729,8 @@ index 856d4d7..21cca6e 100644
          try {
              bubbleView?.let { windowManager?.updateViewLayout(it, params) }
          } catch (_: Exception) { /* view already removed */ }
-     }
- 
+-    }
+-
 -    // -------------------------------------------------------------------------
 -    // Open host app
 -    // -------------------------------------------------------------------------
@@ -2522,12 +2745,11 @@ index 856d4d7..21cca6e 100644
 -                )
 -            }
 -        intent?.let { startActivity(it) }
--    }
--
++        repositionAgentChip()
+     }
+ 
      // -------------------------------------------------------------------------
-     // Notification (required for foreground service)
-     // -------------------------------------------------------------------------
-@@ -360,46 +1875,131 @@ class FloatingBubbleService : Service() {
+@@ -360,46 +2088,131 @@ class FloatingBubbleService : Service() {
      // Generic helpers
      // -------------------------------------------------------------------------
  
@@ -2581,7 +2803,11 @@ index 856d4d7..21cca6e 100644
 +    private var loudness = 0f
 +    private var clockSeconds = 0f
 +    private var lastFrameNanos = 0L
-+
+ 
+-        // Drop shadow
+-        val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+-            this.color = Color.argb(60, 0, 0, 0)
+-            maskFilter  = BlurMaskFilter(6f, BlurMaskFilter.Blur.NORMAL)
 +    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
 +        style = Paint.Style.STROKE
 +        strokeCap = Paint.Cap.ROUND
@@ -2592,34 +2818,38 @@ index 856d4d7..21cca6e 100644
 +    fun setStaticLevels(vararg values: Float) {
 +        values.forEachIndexed { i, v ->
 +            if (i < levels.size) { levels[i] = v; staticLevels[i] = v }
-+        }
-+        setMode(Mode.STATIC)
-+    }
- 
--        // Drop shadow
--        val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
--            this.color = Color.argb(60, 0, 0, 0)
--            maskFilter  = BlurMaskFilter(6f, BlurMaskFilter.Blur.NORMAL)
-+    fun setMode(next: Mode) {
-+        if (next == Mode.LIVE && mode != Mode.LIVE) {
-+            targetLoudness = 0f
-+            loudness = 0f
          }
 -        canvas.drawCircle(cx, cy + 3f, radius, shadowPaint)
-+        mode = next
-+        lastFrameNanos = 0L
-+        invalidate()
-+    }
-+
-+    /** Latest mic loudness (0..1); the bars ease toward it on the next frames. */
-+    fun pushAmplitude(amplitude: Float) {
-+        if (mode != Mode.LIVE) return
-+        targetLoudness = amplitude.coerceIn(0f, 1f)
++        setMode(Mode.STATIC)
 +    }
  
 -        // Fill
 -        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
 -            this.color = color
++    fun setMode(next: Mode) {
++        if (next == Mode.LIVE && mode != Mode.LIVE) {
++            targetLoudness = 0f
++            loudness = 0f
+         }
+-        canvas.drawCircle(cx, cy, radius, fillPaint)
++        mode = next
++        lastFrameNanos = 0L
++        invalidate()
++    }
+ 
+-        return bitmap
++    /** Latest mic loudness (0..1); the bars ease toward it on the next frames. */
++    fun pushAmplitude(amplitude: Float) {
++        if (mode != Mode.LIVE) return
++        targetLoudness = amplitude.coerceIn(0f, 1f)
+     }
+ 
+-    private fun decodeBase64Bitmap(base64: String): Bitmap? {
+-        return try {
+-            val bytes = Base64.decode(base64, Base64.DEFAULT)
+-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+-        } catch (_: Exception) {
+-            null
 +    override fun onDraw(canvas: Canvas) {
 +        super.onDraw(canvas)
 +        val w = width.toFloat()
@@ -2640,18 +2870,16 @@ index 856d4d7..21cca6e 100644
 +            val cx = spacing * i + spacing / 2f
 +            canvas.drawLine(cx, h / 2f - barHeight / 2f, cx, h / 2f + barHeight / 2f, paint)
          }
--        canvas.drawCircle(cx, cy, radius, fillPaint)
- 
--        return bitmap
++
 +        if (animating && isAttachedToWindow) postInvalidateOnAnimation()
      }
  
--    private fun decodeBase64Bitmap(base64: String): Bitmap? {
--        return try {
--            val bytes = Base64.decode(base64, Base64.DEFAULT)
--            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
--        } catch (_: Exception) {
--            null
+-    private fun dp2px(dp: Int): Int =
+-        TypedValue.applyDimension(
+-            TypedValue.COMPLEX_UNIT_DIP,
+-            dp.toFloat(),
+-            resources.displayMetrics
+-        ).roundToInt()
 +    private fun advance() {
 +        val now = System.nanoTime()
 +        val dt = if (lastFrameNanos == 0L) 1f / 60f
@@ -2677,15 +2905,9 @@ index 856d4d7..21cca6e 100644
 +                Mode.STATIC -> staticLevels[i]
 +            }
 +            levels[i] += (goal - levels[i]) * barEase
-         }
-     }
- 
--    private fun dp2px(dp: Int): Int =
--        TypedValue.applyDimension(
--            TypedValue.COMPLEX_UNIT_DIP,
--            dp.toFloat(),
--            resources.displayMetrics
--        ).roundToInt()
++        }
++    }
++
 +    private fun settledOnStatic(): Boolean {
 +        for (i in 0 until barCount) if (abs(levels[i] - staticLevels[i]) > 0.005f) return false
 +        return true
@@ -2693,10 +2915,10 @@ index 856d4d7..21cca6e 100644
  }
 diff --git a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/MutterTextInputAccessibilityService.kt b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/MutterTextInputAccessibilityService.kt
 new file mode 100644
-index 0000000..4ff4190
+index 0000000..8a34fa1
 --- /dev/null
 +++ b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/MutterTextInputAccessibilityService.kt
-@@ -0,0 +1,299 @@
+@@ -0,0 +1,377 @@
 +package com.rnfloatingbubble
 +
 +import android.accessibilityservice.AccessibilityService
@@ -2732,6 +2954,12 @@ index 0000000..4ff4190
 +            val service = instance ?: return
 +            service.mainHandler.post { service.syncFocusedInput() }
 +        }
++
++        /** "Do it": takes the last dictation back out of the box it was typed into. False if it isn't there as typed. */
++        fun takeBackDictation(): Boolean = instance?.takeBack() ?: false
++
++        /** Undo of "Do it": puts the dictation back (or, if the box changed meanwhile, on the clipboard). */
++        fun putBackDictation() { instance?.putBack() }
 +    }
 +
 +    private val mainHandler = Handler(Looper.getMainLooper())
@@ -2742,6 +2970,87 @@ index 0000000..4ff4190
 +            if (text.isBlank()) return
 +            insertTextIntoFocusedField(text)
 +        }
++    }
++
++    /** Where the last dictation went: the box's text around it (null when it was pasted in). */
++    private class Typed(val before: String?, val words: String, val after: String?)
++    private var lastTyped: Typed? = null
++    /** What "Do it" took out: the box's text before and after, the words, and where they were. */
++    private class Taken(val original: String, val without: String, val words: String, val at: Int)
++    private var taken: Taken? = null
++
++    /** The box's text, or "" while it only shows its placeholder. */
++    private fun realText(node: AccessibilityNodeInfo): String {
++        // An empty field reports its placeholder ("Message") as its text.
++        // WhatsApp-style custom fields report their placeholder as the text without setting
++        // isShowingHintText, which put "Message" in front of every dictation.
++        val raw = node.text?.toString().orEmpty()
++        val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) node.hintText?.toString() else null
++        val showingHint = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && node.isShowingHintText) ||
++                (raw.isNotEmpty() && (raw == hint || raw == node.contentDescription?.toString()))
++        return if (showingHint) "" else raw
++    }
++
++    /** Sets the whole text of the box and puts the cursor at [cursor]. */
++    private fun setText(node: AccessibilityNodeInfo, text: String, cursor: Int): Boolean {
++        val ok = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
++            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
++        })
++        if (ok) node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, Bundle().apply {
++            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, cursor.coerceIn(0, text.length))
++            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, cursor.coerceIn(0, text.length))
++        })
++        return ok
++    }
++
++    private fun takeBack(): Boolean {
++        val typed = lastTyped ?: return false
++        val node = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
++        return try {
++            val current = realText(node)
++            val start: Int
++            val end: Int
++            if (typed.before != null && typed.after != null && current == typed.before + typed.words + typed.after) {
++                // Untouched since it was typed: remove exactly what the dictation added.
++                start = typed.before.length
++                end = start + typed.words.length
++            } else {
++                // Pasted, or edited since: remove the words only if they appear exactly once.
++                val words = typed.words.trim()
++                val at = current.indexOf(words)
++                if (words.isEmpty() || at < 0 || current.indexOf(words, at + 1) >= 0) return false
++                // Also the one joining space that came with them.
++                start = if (at > 0 && current[at - 1] == ' ') at - 1 else at
++                end = if (start == at && at + words.length < current.length && current[at + words.length] == ' ')
++                    at + words.length + 1 else at + words.length
++            }
++            val without = current.removeRange(start, end)
++            if (!setText(node, without, start)) return false
++            taken = Taken(current, without, current.substring(start, end), start)
++            lastTyped = null
++            true
++        } catch (_: Exception) {
++            false
++        } finally {
++            node.recycle()
++        }
++    }
++
++    private fun putBack() {
++        val was = taken ?: return
++        taken = null
++        var restored = false
++        val node = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
++        if (node != null) {
++            try {
++                restored = realText(node) == was.without && setText(node, was.original, was.at + was.words.length)
++            } catch (_: Exception) {
++            } finally {
++                node.recycle()
++            }
++        }
++        // The box changed or lost focus meanwhile: don't overwrite it, hand the words over instead.
++        if (!restored) copyInstead(was.words)
 +    }
 +
 +    /**
@@ -2764,19 +3073,15 @@ index 0000000..4ff4190
 +            val node = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
 +                ?: return false
 +            return try {
-+                // An empty field reports its placeholder ("Message") as its text.
-+                // WhatsApp-style custom fields report their placeholder as the text without setting
-+                // isShowingHintText, which put "Message" in front of every dictation.
-+                val raw = node.text?.toString().orEmpty()
-+                val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) node.hintText?.toString() else null
-+                val showingHint = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && node.isShowingHintText) ||
-+                        (raw.isNotEmpty() && (raw == hint || raw == node.contentDescription?.toString()))
-+                val existing = if (showingHint) "" else raw
++                val existing = realText(node)
 +                var start = node.textSelectionStart
 +                var end = node.textSelectionEnd
 +                // No cursor reported (WhatsApp): the reported text may be the placeholder, so paste
 +                // at the real cursor instead of rebuilding the field from text we can't trust.
-+                if (!showingHint && raw.isNotEmpty() && (start < 0 || end < 0) && pasteInto(node, text.trim())) return true
++                if (existing.isNotEmpty() && (start < 0 || end < 0) && pasteInto(node, text.trim())) {
++                    lastTyped = Typed(null, text.trim(), null)
++                    return true
++                }
 +                // No known cursor (-1) or one outside the text: append at the end.
 +                if (start < 0 || end < 0 || start > existing.length || end > existing.length) {
 +                    start = existing.length
@@ -2791,21 +3096,14 @@ index 0000000..4ff4190
 +                val inserted = leading + text.trim() + trailing
 +                val updated = before + inserted + after
 +
-+                val arguments = Bundle().apply {
-+                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, updated)
++                // Leave the cursor right after the dictation so the next one continues there.
++                val cursor = (before.length + inserted.length - trailing.length).coerceAtMost(updated.length)
++                if (setText(node, updated, cursor)) {
++                    lastTyped = Typed(before, inserted, after)
++                    return true
 +                }
-+                val ok = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
 +                // Web pages, Flutter and some custom editors refuse SET_TEXT but accept a paste.
-+                if (!ok) return pasteInto(node, text.trim())
-+                if (ok) {
-+                    // Leave the cursor right after the dictation so the next one continues there.
-+                    val cursor = (before.length + inserted.length - trailing.length).coerceAtMost(updated.length)
-+                    node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, Bundle().apply {
-+                        putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, cursor)
-+                        putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, cursor)
-+                    })
-+                }
-+                ok
++                pasteInto(node, text.trim()).also { if (it) lastTyped = Typed(null, text.trim(), null) }
 +            } catch (_: Exception) {
 +                false
 +            } finally {
@@ -2813,12 +3111,14 @@ index 0000000..4ff4190
 +            }
 +        }
 +
-+        if (tryInsert()) return
++        lastTyped = null
++        taken = null
++        if (tryInsert()) { FloatingBubbleService.dictationLanded(); return }
 +
 +        var attempts = 0
 +        val retry = object : Runnable {
 +            override fun run() {
-+                if (tryInsert()) return
++                if (tryInsert()) { FloatingBubbleService.dictationLanded(); return }
 +                if (++attempts >= 10) { copyInstead(text); return }
 +                mainHandler.postDelayed(this, 250L)
 +            }

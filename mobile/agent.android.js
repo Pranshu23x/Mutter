@@ -18,10 +18,13 @@ export const Agent = {
   state: () => query("state"), // { serviceOn, server } or null when not installed / not same-key
   tasks: async () => (await query("tasks")) ?? [],
   schedules: async () => (await query("schedules")) ?? [],
-  run: (command) => Native.agentRun(command),
+  run: (command, source = "app") => Native.agentRun(command, source),
   addSchedule: (command, hour, minute, daily) => Native.agentAddSchedule(command, hour, minute, daily),
   removeSchedule: (id) => Native.agentRemoveSchedule(id),
   open: () => Native.openAgentApp(),
   isPinned: () => Native.isAgentPinned(),
   setPinned: (pinned) => Native.setAgentPinned(pinned),
+  // The "Do it" chip beside the bubble after each dictation.
+  isOfferOn: () => Native.isAgentOfferOn(),
+  setOfferOn: (on) => Native.setAgentOffer(on),
 };
