@@ -6,10 +6,10 @@ import { KEYS, getSetting, setSetting } from "./db/settings";
 import FloatingBubble from "@increase21/rn-floating-bubble";
 
 const BUBBLE_SIZE_DP = 52;
-// Default landing spot for the bubble: docked to the right edge near the top of the
-// screen (clear of the keyboard, which covers the bottom when a text field is focused).
-// The native side snaps it flush to the edge.
-const BUBBLE_TOP_GAP_DP = 140; // below the status bar and most app headers
+// Default landing spot for the bubble, like Wispr Flow's: the right edge, 35% down the
+// screen (above the keyboard). The native side snaps it flush to the edge and remembers
+// where the user drags it.
+const BUBBLE_TOP_FRACTION = 0.35;
 const DEFAULT_BUBBLE_OPACITY = 0.9;
 // A native check that throws or doesn't answer within 4 s gives `fallback`.
 const withTimeout = (promise, fallback, ms = 4000) =>
@@ -40,7 +40,7 @@ function getTopRightBubbleX() {
 }
 
 function getTopBubbleY() {
-  return Math.round(BUBBLE_TOP_GAP_DP * PixelRatio.get());
+  return Math.round(Dimensions.get("window").height * BUBBLE_TOP_FRACTION * PixelRatio.get());
 }
 
 async function getBubbleIconBase64() {
