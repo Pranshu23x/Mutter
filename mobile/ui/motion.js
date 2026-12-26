@@ -1,6 +1,6 @@
 // Animated pieces: the live waveform, the dictation pill, words that arrive one by one
 // (with animated strike-throughs for self-corrections) and the "One second…" shimmer.
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import Animated, {
   cancelAnimation,
@@ -154,7 +154,9 @@ export function DictationPill({ state = "recording", seconds = 0, style }) {
 
 // ---------------------------------------------------------------- words, one by one
 
-function Word({ word, struck, delay, dim }) {
+// Memoised: a re-render of the parent (e.g. the demo pill changing phase) could reset
+// a finished word's animated opacity on the new architecture and make it vanish.
+const Word = memo(function Word({ word, struck, delay, dim, style }) {
   const shown = useSharedValue(0);
   const strike = useSharedValue(0);
   useEffect(() => {
@@ -171,14 +173,14 @@ function Word({ word, struck, delay, dim }) {
   const lineStyle = useAnimatedStyle(() => ({ width: `${strike.value * 100}%` }));
   return (
     <View style={styles.wordWrap}>
-      <Animated.Text style={[styles.word, wordStyle]}>{word}</Animated.Text>
+      <Animated.Text style={[styles.word, style, wordStyle]}>{word}</Animated.Text>
       {struck ? <Animated.View style={[styles.strike, lineStyle]} /> : null}
     </View>
   );
-}
+});
 
 // text: a plain string, or segments [{ text, struck }]. Words fade in 60 ms apart.
-export function WordReveal({ text, segments, step = 60, startDelay = 0, dim = false, style, wordStyle }) {
+export const WordReveal = memo(function WordReveal({ text, segments, step = 60, startDelay = 0, dim = false, style, wordStyle }) {
   const words = useMemo(() => {
     const parts = segments || [{ text: text || "", struck: false }];
     const list = [];
@@ -195,7 +197,7 @@ export function WordReveal({ text, segments, step = 60, startDelay = 0, dim = fa
       ))}
     </View>
   );
-}
+});
 
 // Counts up to a number once (stats cards).
 export function useCountUp(target, duration = 700) {
