@@ -6,7 +6,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Animated, { FadeIn } from "react-native-reanimated";
 import { File } from "expo-file-system";
 import * as Clipboard from "expo-clipboard";
-import { ArrowLeft, Copy, Pause, Play, RotateCcw, Share2, Star, Trash2 } from "lucide-react-native";
+import { ArrowLeft, Bot, Copy, Pause, Play, RotateCcw, Share2, Star, Trash2 } from "lucide-react-native";
+import { Agent } from "../agent";
 import { deleteDictation, listAttempts, setStarred, updateText, useDictation } from "../db/dictations";
 import { OUTPUT_LANGUAGES, PERSONAS, languageByCode } from "../config/languages";
 import { Button, Chips, IconButton, Kicker, PressScale, Segmented, Sheet, Txt, tap, useToast, SafeView } from "../ui/components";
@@ -14,6 +15,7 @@ import { Spinner } from "../ui/motion";
 import { PlayButton, dayLabel, timeLabel, useRetry } from "../ui/DictationRow";
 import { formatClock, usePlayer } from "../ui/player";
 import { colors, fonts, motion, radii } from "../ui/theme";
+import { SCREENS } from "../routes";
 
 const BARS = 56;
 
@@ -229,6 +231,26 @@ export default function DictationScreen({ route, navigation }) {
     toast("Copied");
   };
 
+  // Hand this dictation to Mutter Agent as a task: what you said, in your own words.
+  const runAsTask = () => {
+    const command = (item.transcript || item.text || "").trim().slice(0, 500);
+    if (!command) return;
+    Alert.alert("Run as an agent task?", command, [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Run",
+        onPress: async () => {
+          if (await Agent.run(command, "history").catch(() => false)) {
+            toast("Agent: on it");
+          } else {
+            toast("Get Mutter Agent first");
+            navigation.navigate(SCREENS.AGENT);
+          }
+        },
+      },
+    ]);
+  };
+
   const remove = () =>
     Alert.alert("Delete this dictation?", "The text and the recording are removed from this phone.", [
       { text: "Cancel", style: "cancel" },
@@ -369,6 +391,9 @@ export default function DictationScreen({ route, navigation }) {
               accessibilityLabel="Retry with another style or language"
               onPress={() => (item.audio_uri || item.remote_audio ? setRetryOpen(true) : toast("There is no recording for this one"))}
             />
+            {Agent.available ? (
+              <IconButton icon={Bot} size={52} accessibilityLabel="Run as agent task" onPress={runAsTask} />
+            ) : null}
           </>
         )}
       </View>

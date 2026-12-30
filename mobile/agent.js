@@ -12,4 +12,6 @@ export const Agent = {
   open: async () => false,
   isPinned: async () => false,
   setPinned: none,
+  isOfferOn: async () => false,
+  setOfferOn: none,
 };
