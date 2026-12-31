@@ -595,7 +595,7 @@ index 39c15a4..f3616ac 100644
      private fun isBubbleServiceRunning(): Boolean {
          val manager = reactContext.getSystemService(Context.ACTIVITY_SERVICE)
 diff --git a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleService.kt b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleService.kt
-index 856d4d7..1dd23a6 100644
+index 856d4d7..6213413 100644
 --- a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleService.kt
 +++ b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleService.kt
 @@ -1,51 +1,89 @@
@@ -699,7 +699,7 @@ index 856d4d7..1dd23a6 100644
      // -------------------------------------------------------------------------
      // Companion / constants
      // -------------------------------------------------------------------------
-@@ -56,11 +94,259 @@ class FloatingBubbleService : Service() {
+@@ -56,11 +94,264 @@ class FloatingBubbleService : Service() {
          const val EXTRA_ICON              = "icon"
          const val EXTRA_INITIAL_X         = "initialX"
          const val EXTRA_INITIAL_Y         = "initialY"
@@ -755,6 +755,11 @@ index 856d4d7..1dd23a6 100644
 +        private const val RESULT_DEADLINE_MS = 12_000L
 +        /** How long a failed dictation offers "tap to retry" before the bubble folds away. */
 +        private const val RETRY_OFFER_MS = 8_000L
++        /** Longest wait for an uploaded recording, on top of its own length (long ones take longer to send). */
++        private const val UPLOAD_LIMIT_MS = 45_000L
++        /** The server's code for "the speech service can't run at all" (e.g. no credits): retrying won't help. */
++        private const val SPEECH_UNAVAILABLE = "SPEECH_UNAVAILABLE"
++        private const val SPEECH_UNAVAILABLE_LABEL = "Mutter is down"
 +        /** ~10 minutes of 16 kHz mono 16-bit audio. */
 +        private const val MAX_RECORDING_BYTES = 19_200_000
 +        private const val MIN_STREAM_BYTES = 9_600L // ~0.3s of 16kHz 16-bit mono PCM — below this, treat as "too short"
@@ -959,7 +964,7 @@ index 856d4d7..1dd23a6 100644
      }
  
      // -------------------------------------------------------------------------
-@@ -68,15 +354,64 @@ class FloatingBubbleService : Service() {
+@@ -68,15 +359,66 @@ class FloatingBubbleService : Service() {
      // -------------------------------------------------------------------------
  
      private var windowManager: WindowManager?       = null
@@ -1021,12 +1026,14 @@ index 856d4d7..1dd23a6 100644
 +    private val streamHttpClient: OkHttpClient by lazy {
 +        OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS).build()
 +    }
++    /** The upload being waited for; null once it is done or the user tapped ✕, so a late answer is ignored. */
++    @Volatile private var uploadCall: okhttp3.Call? = null
 +
 +    private enum class BubbleMode { IDLE, LISTENING, PROCESSING }
  
      // -------------------------------------------------------------------------
      // Service lifecycle
-@@ -86,28 +421,57 @@ class FloatingBubbleService : Service() {
+@@ -86,28 +428,57 @@ class FloatingBubbleService : Service() {
  
      override fun onCreate() {
          super.onCreate()
@@ -1087,7 +1094,7 @@ index 856d4d7..1dd23a6 100644
          removeBubble()
      }
  
-@@ -118,13 +482,108 @@ class FloatingBubbleService : Service() {
+@@ -118,13 +489,108 @@ class FloatingBubbleService : Service() {
      private fun setupBubble() {
          windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
  
@@ -1105,9 +1112,8 @@ index 856d4d7..1dd23a6 100644
 +            alpha = bubbleOpacity
 +            isSoundEffectsEnabled = false
 +            isHapticFeedbackEnabled = false
-         }
- 
--        bubbleView!!.setImageBitmap(resolveIcon(sizePx))
++        }
++
 +        // --- Idle: squircle with a static waveform-bars glyph ---
 +        idleWaveform = WaveformView(this, barCount = 5, barColor = Color.parseColor(COLOR_INK)).apply {
 +            setStaticLevels(0.45f, 0.75f, 1.0f, 0.7f, 0.4f)
@@ -1132,9 +1138,10 @@ index 856d4d7..1dd23a6 100644
 +            } else {
 +                addView(idleWaveform, FrameLayout.LayoutParams(dp2px(18), dp2px(13), Gravity.CENTER))
 +            }
-+        }
+         }
 +        bubbleView!!.addView(idleContainer, FrameLayout.LayoutParams(idleSizePx, idleSizePx, Gravity.CENTER))
-+
+ 
+-        bubbleView!!.setImageBitmap(resolveIcon(sizePx))
 +        // --- Listening/processing: cancel circle \u00b7 waveform pill \u00b7 finish circle ---
 +        val cancelGlyph = TextView(this).apply {
 +            text = "\u2715"
@@ -1201,7 +1208,7 @@ index 856d4d7..1dd23a6 100644
  
          val windowType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
              WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-@@ -132,107 +591,1152 @@ class FloatingBubbleService : Service() {
+@@ -132,107 +598,1192 @@ class FloatingBubbleService : Service() {
              @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
  
          params = WindowManager.LayoutParams(
@@ -1245,6 +1252,8 @@ index 856d4d7..1dd23a6 100644
 +        snapAnimator?.cancel()
 +        stopAudioCapture()
 +        closeStreamSocket()
++        uploadCall?.cancel()
++        uploadCall = null
 +        mainHandler.removeCallbacksAndMessages(null)
 +        idleTimeoutRunnable = null
          try {
@@ -1352,19 +1361,23 @@ index 856d4d7..1dd23a6 100644
 +    }
 +
 +    /** Lays out one frame of the active row: [sideFrac] grows the cancel/finish circles
-+     *  (and their gaps) from nothing to full size, [pillWidthPx] sizes the pill. Returns
++     *  (and their gaps) from nothing to full size, [pillWidthPx] sizes the pill. [cancelFrac]
++     *  sizes the cancel circle on its own (it stays while a dictation is being sent). Returns
 +     *  the row's total width so the window can be sized to match it exactly. */
-+    private fun applyRowFrame(sideFrac: Float, pillWidthPx: Int): Int {
++    private fun applyRowFrame(sideFrac: Float, pillWidthPx: Int, cancelFrac: Float = sideFrac): Int {
 +        val f = sideFrac.coerceIn(0f, 1f)
++        val c = cancelFrac.coerceIn(0f, 1f)
++        val cancelSide = (dp2px(CIRCLE_SIZE_DP) * c).roundToInt()
++        val cancelGap = (dp2px(ROW_GAP_DP) * c).roundToInt()
 +        val side = (dp2px(CIRCLE_SIZE_DP) * f).roundToInt()
 +        val gap = (dp2px(ROW_GAP_DP) * f).roundToInt()
 +        cancelCircle?.let { circle ->
 +            val lp = circle.layoutParams as LinearLayout.LayoutParams
-+            lp.width = side
-+            lp.height = side
-+            lp.marginEnd = gap
++            lp.width = cancelSide
++            lp.height = cancelSide
++            lp.marginEnd = cancelGap
 +            circle.layoutParams = lp
-+            circle.alpha = f
++            circle.alpha = c
 +        }
 +        finishCircle?.let { circle ->
 +            val lp = circle.layoutParams as LinearLayout.LayoutParams
@@ -1379,7 +1392,7 @@ index 856d4d7..1dd23a6 100644
 +            lp.marginEnd = gap
 +            pill.layoutParams = lp
 +        }
-+        return side * 2 + gap * 2 + pillWidthPx
++        return cancelSide + cancelGap + pillWidthPx + gap + side
 +    }
 +
 +    private fun squircleBackground(): GradientDrawable =
@@ -1491,13 +1504,14 @@ index 856d4d7..1dd23a6 100644
 +        mainHandler.postDelayed(start, 250L) // never wait longer than this for the frame
 +    }
 +
-+    /** [cancel · waveform · finish] -> the waveform pill alone (processing), on the same frame. */
-+    private fun contractToPill() {
++    /** [cancel · waveform · finish] -> the waveform pill (processing), on the same frame. [withCancel]
++     *  keeps the ✕ beside it, for as long as there is something to cancel (see cancelProcessing). */
++    private fun contractToPill(withCancel: Boolean = false) {
 +        alignToAnchor()
 +        // Make sure the squircle can't linger under the row.
 +        idleContainer?.visibility = View.GONE
 +        activeRow?.visibility = View.VISIBLE
-+        val width = applyRowFrame(0f, dp2px(PILL_WIDTH_DP))
++        val width = applyRowFrame(0f, dp2px(PILL_WIDTH_DP), cancelFrac = if (withCancel) 1f else 0f)
 +        switchWindow(width, dp2px(PROCESSING_HEIGHT_DP))
 +    }
  
@@ -1517,11 +1531,11 @@ index 856d4d7..1dd23a6 100644
 +        stopAudioCapture()
 +        bubbleMode = BubbleMode.PROCESSING
 +        waveformView?.setMode(WaveformView.Mode.THINKING)
-+        contractToPill()
  
 -        // 3. Coloured circle fallback
 -        return buildColoredCircle(sizePx, bubbleColor)
 +        val socket = streamSocket
++        contractToPill(withCancel = hadEnoughAudio && socket != null)
 +        if (!hadEnoughAudio) closePendingFile(delete = true)
 +        if (!hadEnoughAudio || socket == null) {
 +            // Keep a setup error (e.g. "Sign in required") on screen rather than
@@ -1571,26 +1585,51 @@ index 856d4d7..1dd23a6 100644
 +        val request = Request.Builder().url(baseUrl.trimEnd('/') + "/api/speech-to-text-translate")
 +            .addHeader("Authorization", "Bearer $token").post(body).build()
 +        Log.d(debugTag, "uploading recording: ${pcm.size} bytes")
-+        streamHttpClient.newCall(request).enqueue(object : okhttp3.Callback {
++        // The server may think for a while without sending anything, so the whole call is limited, not each read.
++        val limitMs = UPLOAD_LIMIT_MS + pcm.size / (STREAM_SAMPLE_RATE * 2 / 1000)
++        val upload = streamHttpClient.newBuilder().readTimeout(0, TimeUnit.MILLISECONDS)
++            .callTimeout(limitMs, TimeUnit.MILLISECONDS).build().newCall(request)
++        uploadCall = upload
++        upload.enqueue(object : okhttp3.Callback {
++            /** Runs [block] on the main thread, unless the user cancelled this upload meanwhile. */
++            private fun ifStillWaiting(block: () -> Unit) {
++                mainHandler.post { if (uploadCall === upload) { uploadCall = null; block() } }
++            }
 +            override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
-+                mainHandler.post { handleStreamFailure("No connection", canRetry = true) }
++                Log.w(debugTag, "upload failed", e)
++                ifStillWaiting { handleStreamFailure("No connection", canRetry = true) }
 +            }
 +            override fun onResponse(call: okhttp3.Call, response: Response) {
 +                val json = runCatching { JSONObject(response.body?.string().orEmpty()) }.getOrNull()
-+                if (!response.isSuccessful || json == null) {
-+                    mainHandler.post {
-+                        when (response.code) {
-+                            401 -> handleStreamFailure("Sign in required")
-+                            429 -> handleStreamFailure("Daily limit reached")
-+                            else -> handleStreamFailure("Translation failed", canRetry = true)
-+                        }
++                ifStillWaiting {
++                    if (response.isSuccessful && json != null) {
++                        streamResultReceived = false // let the normal result handling run once
++                        handleStreamMessage(json.put("type", "result").toString())
++                    } else when {
++                        response.code == 401 -> handleStreamFailure("Sign in required")
++                        response.code == 429 -> handleStreamFailure("Daily limit reached")
++                        json?.optString("code") == SPEECH_UNAVAILABLE -> handleStreamFailure(SPEECH_UNAVAILABLE_LABEL)
++                        else -> handleStreamFailure("Translation failed", canRetry = true)
 +                    }
-+                    return
 +                }
-+                streamResultReceived = false // let the normal result handling run once
-+                handleStreamMessage(json.put("type", "result").toString())
 +            }
 +        })
++    }
++
++    /** ✕ while a dictation is being turned into text: stop waiting and fold at once. Unlike ✕ while
++     *  recording, the recording is kept, so it can still be sent from the app's History. */
++    private fun cancelProcessing() {
++        if (bubbleMode != BubbleMode.PROCESSING) return
++        Log.d(debugTag, "processing cancelled")
++        streamResultReceived = true // whatever still arrives is ignored
++        retryable = false
++        mainHandler.removeCallbacks(resultDeadline)
++        mainHandler.removeCallbacks(collapseAfterFailure)
++        uploadCall?.let { uploadCall = null; it.cancel() }
++        closeStreamSocket()
++        closePendingFile(delete = false)
++        pendingPath = null
++        collapseAfterProcessing()
 +    }
 +
 +    // The recording is also written to the phone while you speak, so it survives a failure or the app
@@ -1796,18 +1835,19 @@ index 856d4d7..1dd23a6 100644
 +        streamSocket = streamHttpClient.newWebSocket(request, object : WebSocketListener() {
 +            override fun onOpen(webSocket: WebSocket, response: Response) {}
 +
++            // Only the current socket counts: late events of a cancelled dictation must not touch the next one.
 +            override fun onMessage(webSocket: WebSocket, text: String) {
-+                handleStreamMessage(text)
++                if (webSocket === streamSocket) handleStreamMessage(text)
 +            }
 +
 +            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
 +                Log.e(debugTag, "stream failure", t)
-+                if (!streamResultReceived) mainHandler.post { streamLost(response?.code) }
++                mainHandler.post { if (webSocket === streamSocket) streamLost(response?.code) }
 +            }
 +
 +            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
 +                // The server closes with 4401 when it refuses the login.
-+                if (!streamResultReceived) mainHandler.post { streamLost(if (code == 4401) 401 else null) }
++                mainHandler.post { if (webSocket === streamSocket) streamLost(if (code == 4401) 401 else null) }
 +            }
 +        })
 +        // Record from the tap, not from onOpen: the connect takes ~0.5-2s and the first words
@@ -2118,6 +2158,7 @@ index 856d4d7..1dd23a6 100644
 +                val transcript = json.optString("transcript")
 +                Log.d(debugTag, "stream result: transcript=$transcript, parsedOutput=$translated")
 +                mainHandler.post {
++                    if (bubbleMode == BubbleMode.IDLE) return@post // cancelled just before this arrived
 +                    if (agentMode) {
 +                        // The raw words, not the persona rewrite: a command must keep what the user said.
 +                        val command = transcript.ifBlank { translated.orEmpty() }.trim()
@@ -2146,9 +2187,12 @@ index 856d4d7..1dd23a6 100644
 +                streamResultReceived = true
 +                val message = json.optString("message").ifBlank { "Translation failed" }
 +                Log.e(debugTag, "stream error: $message")
-+                // Everything but the daily limit is worth another try with the same recording.
-+                val canRetry = json.optString("code") != "LIMIT_EXCEEDED"
-+                mainHandler.post { handleStreamFailure(message, canRetry) }
++                // Everything but the daily limit and a speech service that is down is worth another try.
++                when (json.optString("code")) {
++                    "LIMIT_EXCEEDED" -> mainHandler.post { handleStreamFailure(message) }
++                    SPEECH_UNAVAILABLE -> mainHandler.post { handleStreamFailure(SPEECH_UNAVAILABLE_LABEL) }
++                    else -> mainHandler.post { handleStreamFailure(message, canRetry = true) }
++                }
 +            }
          }
      }
@@ -2164,11 +2208,14 @@ index 856d4d7..1dd23a6 100644
 -        val output = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
 -        val canvas = Canvas(output)
 +    private fun handleStreamFailure(message: String, canRetry: Boolean = false) {
++        if (bubbleMode == BubbleMode.IDLE) return // cancelled just before this arrived
++        mainHandler.removeCallbacks(resultDeadline)
 +        stopAudioCapture() // the mic now starts before the connect, so a failed connect must release it
 +        closePendingFile(delete = false) // keeps the path: a later pill retry still records its result
-+        if (bubbleMode == BubbleMode.LISTENING) { bubbleMode = BubbleMode.PROCESSING; contractToPill() }
++        bubbleMode = BubbleMode.PROCESSING
 +        waveformView?.setMode(WaveformView.Mode.STATIC)
 +        retryable = canRetry && !agentMode && synchronized(recording) { recording.size() } >= MIN_STREAM_BYTES
++        contractToPill(withCancel = retryable)
 +        // The pill is narrow: a long reason becomes "Failed".
 +        setLabel(if (retryable) "${if (message.length <= 16) message else "Failed"} · tap to retry" else message)
 +        mainHandler.removeCallbacks(collapseAfterFailure)
@@ -2189,7 +2236,10 @@ index 856d4d7..1dd23a6 100644
 +        streamResultReceived = false
 +        uploadRecording()
 +    }
-+
+ 
+-        // Draw a solid white circle as a mask
+-        val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+-        canvas.drawCircle(size / 2f, size / 2f, size / 2f, maskPaint)
 +    // -------------------------------------------------------------------------
 +    // "Do it": for a few seconds after a dictation lands, a chip beside the idle bubble hands the
 +    // words to Mutter Agent instead. Tap it and the text leaves the box, "Agent in 3 · Undo" counts
@@ -2198,10 +2248,7 @@ index 856d4d7..1dd23a6 100644
 +    // -------------------------------------------------------------------------
 +
 +    private enum class ChipState { OFFER, COUNTDOWN, SENT, INSTALL }
- 
--        // Draw a solid white circle as a mask
--        val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG)
--        canvas.drawCircle(size / 2f, size / 2f, size / 2f, maskPaint)
++
 +    /** The words of the dictation being typed into the box, until it lands (see offerAgentTask). */
 +    private var lastDictationWords: String? = null
 +    private var agentChip: TextView? = null
@@ -2213,10 +2260,7 @@ index 856d4d7..1dd23a6 100644
 +    private var chipTookText = false
 +    private val chipTimeout = Runnable { removeAgentChip() }
 +    private val chipTick = Runnable { tickAgentCountdown() }
- 
--        // Draw the source bitmap restricted to the circle
--        val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
--            xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
++
 +    private fun offerAgentTask() {
 +        val words = lastDictationWords?.trim().orEmpty()
 +        lastDictationWords = null
@@ -2229,7 +2273,10 @@ index 856d4d7..1dd23a6 100644
 +        mainHandler.removeCallbacks(chipTimeout)
 +        mainHandler.postDelayed(chipTimeout, AGENT_OFFER_MS)
 +    }
-+
+ 
+-        // Draw the source bitmap restricted to the circle
+-        val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+-            xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
 +    private fun onAgentChipTap() {
 +        when (chipState) {
 +            ChipState.OFFER -> {
@@ -2410,7 +2457,7 @@ index 856d4d7..1dd23a6 100644
  
      private fun attachTouchListener() {
          var downParamsX = 0
-@@ -240,34 +1744,120 @@ class FloatingBubbleService : Service() {
+@@ -240,34 +1791,122 @@ class FloatingBubbleService : Service() {
          var downRawX    = 0f
          var downRawY    = 0f
          var isDragging  = false
@@ -2459,7 +2506,8 @@ index 856d4d7..1dd23a6 100644
                      isDragging  = false
 +                    finishingPress = bubbleMode == BubbleMode.LISTENING &&
 +                            isInsideChild(finishCircle, event.x, event.y)
-+                    cancelingPress = bubbleMode == BubbleMode.LISTENING &&
++                    // Also while processing: the ✕ has no width when there is nothing to cancel.
++                    cancelingPress = bubbleMode != BubbleMode.IDLE &&
 +                            isInsideChild(cancelCircle, event.x, event.y)
 +                    pressIn(when {
 +                        finishingPress -> finishCircle
@@ -2510,7 +2558,8 @@ index 856d4d7..1dd23a6 100644
 +                        Log.d(debugTag, "agent hold: released")
 +                        finishListening() // let go = done talking
 +                    } else if (cancelingPress && isInsideChild(cancelCircle, event.x, event.y)) {
-+                        if (android.os.SystemClock.uptimeMillis() - listeningSince >= 500L) cancelListening()
++                        if (bubbleMode == BubbleMode.PROCESSING) cancelProcessing()
++                        else if (android.os.SystemClock.uptimeMillis() - listeningSince >= 500L) cancelListening()
 +                    } else if (finishingPress && isInsideChild(finishCircle, event.x, event.y)) {
 +                        if (android.os.SystemClock.uptimeMillis() - listeningSince >= 500L) finishListening()
 +                    } else if (isDragging) {
@@ -2536,7 +2585,7 @@ index 856d4d7..1dd23a6 100644
                      true
                  }
  
-@@ -276,48 +1866,186 @@ class FloatingBubbleService : Service() {
+@@ -276,48 +1915,186 @@ class FloatingBubbleService : Service() {
          }
      }
  
@@ -2749,7 +2798,7 @@ index 856d4d7..1dd23a6 100644
      }
  
      // -------------------------------------------------------------------------
-@@ -360,46 +2088,131 @@ class FloatingBubbleService : Service() {
+@@ -360,46 +2137,131 @@ class FloatingBubbleService : Service() {
      // Generic helpers
      // -------------------------------------------------------------------------
  

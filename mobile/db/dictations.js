@@ -328,14 +328,44 @@ export function recoverInterruptedRetries() {
   getDb().runSync("UPDATE dictations SET status = 'done', error = NULL WHERE status = 'failed' AND text IS NOT NULL");
 }
 
+// Longest wait for the server, on top of the recording's own length (long ones take longer to send).
+const RETRY_LIMIT_MS = 45_000;
+const running = new Map(); // dictation id -> stop(reason) of the retry being sent
+
+// Stops waiting for a retry. The recording stays, so it can be sent again later.
+export function cancelRetry(id) {
+  const error = new Error("Cancelled. The recording is still saved");
+  error.cancelled = true;
+  running.get(id)?.(error);
+}
+
 // Sends a saved recording again. persona/outputLanguage default to the original ones,
 // so "retry" can also mean "rewrite this as an email" or "give it to me in Hindi".
-export async function retryDictation(id, { token, persona, outputLanguage } = {}) {
+export async function retryDictation(id, options = {}) {
+  if (running.has(id)) throw new Error("This one is already being sent");
+  let stop;
+  const stopped = new Promise((_, reject) => (stop = reject));
+  stopped.catch(() => {}); // it may be stopped at a moment when nothing is waiting on it
+  running.set(id, stop);
+  const timer = setTimeout(
+    () => stop(new Error("Mutter didn't answer in time. Try again")),
+    RETRY_LIMIT_MS + (getDictation(id)?.duration_ms || 0)
+  );
+  try {
+    return await sendAgain(id, options, stopped);
+  } finally {
+    clearTimeout(timer);
+    running.delete(id);
+  }
+}
+
+// `stopped` rejects when the user cancels or time runs out.
+async function sendAgain(id, { token, persona, outputLanguage }, stopped) {
   let item = getDictation(id);
   if (!item) throw new Error("This dictation no longer exists");
   if (!token) throw new Error("Sign in to send it again");
   if (!item.audio_uri && item.remote_audio) {
-    await ensureLocalAudio(item, token);
+    await Promise.race([ensureLocalAudio(item, token), stopped]);
     item = getDictation(id);
   }
   if (!item.audio_uri) throw new Error("The recording for this one was removed");
@@ -344,11 +374,12 @@ export async function retryDictation(id, { token, persona, outputLanguage } = {}
 
   const usePersona = persona || item.persona || "Work";
   const useLanguage = outputLanguage || item.output_language || "en";
+  let task = null;
   getDb().runSync("UPDATE dictations SET status = 'retrying', error = NULL, updated_at = ? WHERE id = ?", Date.now(), id);
   notifyChange("dictations");
 
   try {
-    const response = await FileSystem.uploadAsync(`${API_BASE_URL}/api/speech-to-text-translate`, item.audio_uri, {
+    task = FileSystem.createUploadTask(`${API_BASE_URL}/api/speech-to-text-translate`, item.audio_uri, {
       httpMethod: "POST",
       uploadType: FileSystem.FileSystemUploadType.MULTIPART,
       fieldName: "file",
@@ -356,6 +387,8 @@ export async function retryDictation(id, { token, persona, outputLanguage } = {}
       parameters: { persona: usePersona, output: useLanguage },
       headers: { Authorization: `Bearer ${token}` },
     });
+    const response = await Promise.race([task.uploadAsync(), stopped]);
+    if (!response) throw new Error("Could not send it");
     let data = {};
     try {
       data = JSON.parse(response.body || "{}");
@@ -404,24 +437,28 @@ export async function retryDictation(id, { token, persona, outputLanguage } = {}
     notifyChange("dictations");
     return getDictation(id);
   } catch (error) {
+    task?.cancelAsync().catch(() => {}); // does nothing if the server already answered
     const message = error?.message || "Could not send it";
-    getDb().runSync(
-      "INSERT INTO attempts (dictation_id, created_at, persona, output_language, error) VALUES (?, ?, ?, ?, ?)",
-      id,
-      Date.now(),
-      usePersona,
-      useLanguage,
-      message
-    );
+    // Cancelling isn't a failed attempt, so it leaves no entry in Versions.
+    if (!error?.cancelled) {
+      getDb().runSync(
+        "INSERT INTO attempts (dictation_id, created_at, persona, output_language, error) VALUES (?, ?, ?, ?, ?)",
+        id,
+        Date.now(),
+        usePersona,
+        useLanguage,
+        message
+      );
+    }
     getDb().runSync(
       "UPDATE dictations SET status = ?, error = ?, updated_at = ? WHERE id = ?",
       item.text ? "done" : "failed",
-      item.text ? null : message,
+      item.text ? null : error?.cancelled ? "Not sent. Tap retry to turn it into text." : message,
       Date.now(),
       id
     );
     notifyChange("dictations");
-    throw new Error(message);
+    throw error?.cancelled ? error : new Error(message);
   }
 }
 

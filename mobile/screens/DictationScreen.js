@@ -8,7 +8,7 @@ import { File } from "expo-file-system";
 import * as Clipboard from "expo-clipboard";
 import { ArrowLeft, Bot, Copy, Pause, Play, RotateCcw, Share2, Star, Trash2 } from "lucide-react-native";
 import { Agent } from "../agent";
-import { deleteDictation, listAttempts, setStarred, updateText, useDictation } from "../db/dictations";
+import { cancelRetry, deleteDictation, listAttempts, setStarred, updateText, useDictation } from "../db/dictations";
 import { OUTPUT_LANGUAGES, PERSONAS, languageByCode } from "../config/languages";
 import { Button, Chips, IconButton, Kicker, PressScale, Segmented, Sheet, Txt, tap, useToast, SafeView } from "../ui/components";
 import { Spinner } from "../ui/motion";
@@ -184,6 +184,7 @@ function RetrySheet({ visible, onClose, item }) {
           if (ok) onClose();
         }}
       />
+      {busy ? <Button label="Cancel" variant="ghost" size="lg" full style={{ marginTop: 8 }} onPress={() => cancelRetry(item.id)} /> : null}
     </Sheet>
   );
 }
@@ -345,7 +346,8 @@ export default function DictationScreen({ route, navigation }) {
         ) : retrying ? (
           <View style={styles.waiting}>
             <Spinner />
-            <Txt variant="small">Sending your recording…</Txt>
+            <Txt variant="small" style={{ flex: 1 }}>Sending your recording…</Txt>
+            <Button label="Cancel" size="sm" onPress={() => cancelRetry(item.id)} />
           </View>
         ) : shown ? (
           <Animated.View key={tab} entering={FadeIn.duration(motion.base)}>

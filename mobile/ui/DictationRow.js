@@ -4,7 +4,7 @@ import { useCallback, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { Pause, Play, RotateCcw, Star } from "lucide-react-native";
 import { useAuth } from "../auth/AuthContext";
-import { ensureLocalAudio, retryDictation } from "../db/dictations";
+import { cancelRetry, ensureLocalAudio, retryDictation } from "../db/dictations";
 import { languageByCode } from "../config/languages";
 import { PressScale, Txt, tap, useToast } from "./components";
 import { Spinner } from "./motion";
@@ -46,6 +46,10 @@ export function useRetry() {
         toast("Done. New version saved");
         return true;
       } catch (error) {
+        if (error.cancelled) {
+          toast(error.message);
+          return false;
+        }
         tap("warn");
         const message = error.message || "Couldn't send it. Try again";
         // Inside a sheet (a native modal) a toast would sit underneath it.
@@ -170,9 +174,17 @@ export default function DictationRow({ item, onPress, showDay = false }) {
           ) : null}
         </View>
         {retrying ? (
-          <View style={styles.retryBox}>
-            <Spinner size={16} />
-          </View>
+          <PressScale
+            onPress={() => cancelRetry(item.id)}
+            haptic="select"
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Cancel sending this recording"
+            style={[styles.retry, styles.cancel]}
+          >
+            <Spinner size={14} />
+            <Txt style={[styles.retryText, { color: colors.text }]}>Cancel</Txt>
+          </PressScale>
         ) : failed ? (
           <PressScale
             onPress={async () => {
@@ -210,7 +222,6 @@ const styles = StyleSheet.create({
   body: { color: colors.textBody },
   metaRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   failed: { color: colors.accent, fontSize: 11, letterSpacing: 0.6 },
-  retryBox: { width: 72, height: 32, alignItems: "center", justifyContent: "center" },
   retry: {
     height: 32,
     paddingHorizontal: 12,
@@ -221,5 +232,6 @@ const styles = StyleSheet.create({
     gap: 6,
     alignSelf: "center",
   },
+  cancel: { backgroundColor: colors.surface3, borderWidth: 1, borderColor: colors.line },
   retryText: { fontFamily: fonts.semibold, fontSize: 13, color: colors.onAccent },
 });
