@@ -1,6 +1,6 @@
 import { SarvamAIClient } from "sarvamai";
 import { rewrite, normalizeOutputLanguage } from "./persona.js";
-import { KeyRotator } from "../utils/apiKeyRotator.js";
+import { KeyRotator, isRateLimitError } from "../utils/apiKeyRotator.js";
 
 export const sarvamKeys = new KeyRotator("Sarvam", "SARVAM");
 const sarvamClients = new Map();
@@ -10,6 +10,24 @@ function clientFor(apiKey) {
         sarvamClients.set(apiKey, new SarvamAIClient({ apiSubscriptionKey: apiKey }));
     }
     return sarvamClients.get(apiKey);
+}
+
+// Sarvam says why it hangs up only in the close reason, e.g. "Credits exhausted. Add credits in the API
+// Dashboard." Problems only the owner can fix (credits, API key) are marked SPEECH_UNAVAILABLE: trying the
+// same recording again can't help until then.
+const OWNER_PROBLEM = /credits?\b|subscription|api.?key|unauthori[sz]ed|forbidden/i;
+function speechError(reason, fallback) {
+    const err = new Error(reason || fallback);
+    if (OWNER_PROBLEM.test(reason || "")) err.code = "SPEECH_UNAVAILABLE";
+    return err;
+}
+const closedError = (event) => speechError(event?.reason, "Speech service closed the connection");
+
+// What the phone is told. The real reason goes to the server log, not to users.
+export function publicSpeechError(err) {
+    if (err?.code !== "SPEECH_UNAVAILABLE") return { message: err?.message || "Translation failed" };
+    console.error(`[Sarvam] SPEECH UNAVAILABLE: ${err.message}`);
+    return { code: err.code, message: "Mutter is down right now. Your recording is saved." };
 }
 
 const FLUSH_DELAY_MS = 60;    // let the socket register the audio before flushing
@@ -61,12 +79,12 @@ function transcribeViaWebSocket(buffer, model, apiKey) {
                         lastLanguageProbability = message.data.language_probability;
                         scheduleFinalize();
                     } else if (message.type === "error") {
-                        settle(reject, new Error(message.data?.error || "Sarvam WebSocket error"));
+                        settle(reject, speechError(message.data?.error, "Sarvam WebSocket error"));
                     }
                 });
                 socket.on("error", (err) => settle(reject, err));
-                socket.on("close", () => {
-                    if (!segments.length) return settle(reject, new Error("Speech service closed the connection"));
+                socket.on("close", (event) => {
+                    if (!segments.length) return settle(reject, closedError(event));
                     settle(resolve, {
                         transcript: segments.join(" ").trim(),
                         language_probability: lastLanguageProbability,
@@ -115,7 +133,8 @@ function rms(buffer) {
 }
 
 // onTranscript(text): called with the transcript so far each time a segment arrives while the user is still talking.
-export async function createStreamingSession({ apiKey, model = "saaras:v3", onTranscript }) {
+// onFailed(err): called if the session fails before stop(), so the user needn't finish talking to find out.
+export async function createStreamingSession({ apiKey, model = "saaras:v3", onTranscript, onFailed }) {
     const client = clientFor(apiKey);
     const socket = await client.speechToTextTranslateStreaming.connect({
         model,
@@ -138,6 +157,13 @@ export async function createStreamingSession({ apiKey, model = "saaras:v3", onTr
         resolveStop = resolve;
         rejectStop = reject;
     });
+    stopPromise.catch(() => {}); // a failure before stop() has no one waiting on it yet
+
+    const fail = (err) => {
+        if (settled) return;
+        settle(rejectStop, err);
+        if (!stopping) onFailed?.(err);
+    };
 
     const finalTranscript = () => ({
         transcript: segments.join(" ").trim(),
@@ -173,15 +199,19 @@ export async function createStreamingSession({ apiKey, model = "saaras:v3", onTr
             if (stopping) armFinalizeWindow();
             else if (message.data.transcript) onTranscript?.(segments.join(" ").trim());
         } else if (message.type === "error") {
-            settle(rejectStop, new Error(message.data?.error || "Sarvam WebSocket error"));
+            fail(speechError(message.data?.error, "Sarvam WebSocket error"));
         }
     });
-    socket.on("error", (err) => settle(rejectStop, err));
-    socket.on("close", () => settle(resolveStop, finalTranscript()));
+    socket.on("error", fail);
+    socket.on("close", (event) => {
+        if (!segments.length && (!stopping || event?.reason)) fail(closedError(event));
+        else settle(resolveStop, finalTranscript());
+    });
 
     return {
         // Called continuously while the user is talking — raw 16-bit PCM chunks.
         sendAudioChunk(buffer) {
+            if (settled) return; // the socket is gone; sending would throw
             if (rms(buffer) > SPEECH_RMS) speechSinceSegmentMs += buffer.length / 32; // 16 kHz 16-bit mono: 32 bytes per ms
             socket.translate({
                 audio: buffer.toString("base64"),
@@ -208,6 +238,74 @@ export async function createStreamingSession({ apiKey, model = "saaras:v3", onTr
         // is awaiting stopPromise in that path, just tear the socket down.
         cancel() {
             settle(() => {}, undefined);
+        },
+    };
+}
+
+// createStreamingSession with key rotation. Sarvam accepts the connection even for a key with no credits and
+// hangs up ~0.1 s later, so all audio is kept and sent again through the next key: nothing said is lost.
+export async function createRotatingSession({ onTranscript, onFailed } = {}) {
+    const audio = [];
+    let triesLeft = sarvamKeys.keys.length - 1;
+    let session = null;
+    let apiKey = null;
+    let switching = null; // the switch in progress, if the key was refused while the user was still talking
+    let cancelled = false;
+
+    const open = () => {
+        apiKey = sarvamKeys.currentKey();
+        return createStreamingSession({
+            apiKey,
+            onTranscript,
+            onFailed: (err) => {
+                switching = switchKey(err);
+                switching.catch((e) => onFailed?.(e)); // no key left, or not a key problem
+            },
+        });
+    };
+    const switchKey = async (err) => {
+        for (;;) {
+            if (cancelled || triesLeft <= 0 || !isRateLimitError(err)) throw err;
+            triesLeft -= 1;
+            sarvamKeys.retire(apiKey);
+            try {
+                session = await open();
+                if (cancelled) session.cancel();
+                for (const chunk of audio) session.sendAudioChunk(chunk);
+                return;
+            } catch (e) {
+                err = e;
+            }
+        }
+    };
+
+    try {
+        session = await open();
+    } catch (err) {
+        await switchKey(err);
+    }
+
+    return {
+        sendAudioChunk(buffer) {
+            audio.push(buffer);
+            session.sendAudioChunk(buffer); // ignored while switching; the new session gets it from `audio`
+        },
+        async stop() {
+            for (;;) {
+                const current = switching;
+                await current;
+                if (current !== switching) continue; // the next key was refused too
+                switching = null;
+                try {
+                    return await session.stop();
+                } catch (err) {
+                    await switchKey(err);
+                }
+            }
+        },
+        cancel() {
+            cancelled = true;
+            session.cancel();
         },
     };
 }

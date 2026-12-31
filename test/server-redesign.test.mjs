@@ -32,6 +32,7 @@ mock.module(url("node_modules/groq-sdk/index.mjs"), {
 });
 mock.module(url("utils/apiKeyRotator.js"), {
   namedExports: {
+    isRateLimitError: () => false,
     KeyRotator: class {
       keys = ["test-key"];
       run(fn) {
@@ -103,6 +104,7 @@ mock.module(url("db/wordUsage.js"), {
 // message with the transcript after the audio is flushed.
 let sarvamTranscript = "can you send me the report by thursday no wait friday";
 let sarvamAudioBytes = 0;
+let sarvamCloseReason = null; // set: Sarvam accepts the connection, then hangs up with this reason
 mock.module(url("node_modules/sarvamai/dist/esm/index.mjs"), {
   namedExports: {
     SarvamAIClient: class {
@@ -112,7 +114,9 @@ mock.module(url("node_modules/sarvamai/dist/esm/index.mjs"), {
             const handlers = {};
             return {
               on: (event, cb) => (handlers[event] = cb),
-              waitForOpen: async () => {},
+              waitForOpen: async () => {
+                if (sarvamCloseReason !== null) setTimeout(() => handlers.close?.({ code: 1003, reason: sarvamCloseReason }), 5);
+              },
               translate: ({ audio }) => (sarvamAudioBytes = Buffer.from(audio, "base64").length),
               flush: () =>
                 setTimeout(
@@ -311,6 +315,42 @@ test("upload with no output field stays English (older app versions)", async () 
 test("upload rejects an unknown style", async () => {
   const res = await phoneUpload({ persona: "Poetry", output: "fr" });
   assert.equal(res.status, 400);
+});
+
+// ---- Sarvam hanging up (what it really sends when the account has no credits left)
+const NO_CREDITS = "Credits exhausted. Add credits in the API Dashboard. (request_id: 1)";
+const withSarvamClosing = async (reason, fn) => {
+  sarvamCloseReason = reason;
+  try { return await fn(); } finally { sarvamCloseReason = null; }
+};
+
+test("upload with no speech credits: a quick, clear 503 that doesn't show users the billing reason", async () => {
+  usageUpdates = [];
+  const started = Date.now();
+  const res = await withSarvamClosing(NO_CREDITS, () => phoneUpload());
+  assert.equal(res.status, 503);
+  assert.deepEqual(await res.json(), { error: "Mutter is down right now. Your recording is saved.", code: "SPEECH_UNAVAILABLE" });
+  assert.ok(Date.now() - started < 1500, "answered at once");
+  assert.deepEqual(usageUpdates, [], "no words counted");
+});
+
+test("upload when Sarvam hangs up for no stated reason can still be retried", async () => {
+  const res = await withSarvamClosing("", () => phoneUpload());
+  assert.equal(res.status, 500);
+  assert.equal((await res.json()).code, undefined);
+});
+
+const { createStreamingSession } = await import(url("services/sarvam.js"));
+test("live session with no credits: reports it before stop(), ignores later audio, and stop() rejects", async () => {
+  let failed;
+  const session = await withSarvamClosing(NO_CREDITS, async () => {
+    const s = await createStreamingSession({ apiKey: "k", onFailed: (err) => (failed = err) });
+    await new Promise((r) => setTimeout(r, 30));
+    return s;
+  });
+  assert.equal(failed?.code, "SPEECH_UNAVAILABLE");
+  session.sendAudioChunk(Buffer.alloc(3200));
+  await assert.rejects(session.stop(), /Credits exhausted/);
 });
 
 // ---- Claude through the owner's claude-max-api-proxy (CLAUDE_RELAY_URL), Groq as fallback

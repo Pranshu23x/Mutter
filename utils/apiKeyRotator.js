@@ -12,6 +12,7 @@ const COOLDOWN_MS = 60_000; // give an exhausted key a minute before it's tried 
 const RATE_LIMIT_PATTERN = /rate.?limit|quota|429|too many requests|insufficient[_ ]?(credits?|quota)|limit exceeded|credits? exhausted/i;
 
 export function isRateLimitError(err) {
+    if (err?.code === "SPEECH_UNAVAILABLE") return true; // no credits or a refused key: another key may work
     const status = err?.status ?? err?.statusCode ?? err?.response?.status;
     if (status === 429) return true;
     const message = `${err?.message || ""} ${err?.error?.message || ""}`;
@@ -56,9 +57,18 @@ export class KeyRotator {
     }
 
     // For long-lived sessions (e.g. a streaming WS connection) that can't be
-    // wrapped in .run()'s call-and-retry model — just hand back the current key.
+    // wrapped in .run()'s call-and-retry model: hand back the current key, and let
+    // the session report it with retire() if the provider turns it down.
     currentKey() {
         return this.keys[this.index];
+    }
+
+    retire(apiKey) {
+        const index = this.keys.indexOf(apiKey);
+        if (index < 0) return;
+        console.warn(`[${this.name}] key ${this._label(index)} rate-limited/out of quota, moving to the next one`);
+        this._markExhausted(index);
+        if (index === this.index) this._rotate(); // otherwise another session already moved on
     }
 
     _label(i) {

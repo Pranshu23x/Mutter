@@ -1,7 +1,7 @@
 import { authenticateToken } from "../middleware/auth.js";
 import { getTodayUsage, updateTodayUsage } from "../db/wordUsage.js";
 import { getPlanLimits } from "../config/plans.js";
-import { sarvamKeys, createStreamingSession } from "./sarvam.js";
+import { createRotatingSession, publicSpeechError } from "./sarvam.js";
 import { rewrite, normalizeOutputLanguage } from "./persona.js";
 import supabase from "../db/supabase.js";
 
@@ -149,7 +149,7 @@ export async function handleStreamConnection(ws, req) {
                 // waitUntil exists only on Workers: keeps the isolate alive until the save finishes
                 ws.waitUntil?.(persistInBackground({ userId: user.id, transcript, parsedOutput, personaChoice, outputLanguage, pcmChunks }));
             } catch (err) {
-                send(ws, { type: "error", message: err.message || "Translation failed" });
+                send(ws, { type: "error", ...publicSpeechError(err) });
                 ws.close(1011, "translation failed");
             }
         } else if (msg.type === "cancel") {
@@ -227,7 +227,14 @@ export async function handleStreamConnection(ws, req) {
         if (stopped || wordCount(text) < 3) return;
         early = { text, output: rewrite(text, { style: personaChoice, feel: feelOf(user, personaChoice), outputLanguage }).catch(() => null) };
     };
-    const sessionPromise = createStreamingSession({ apiKey: sarvamKeys.currentKey(), onTranscript }).then((value) => {
+    // Out of credits and the like: say so now instead of after the user has finished talking.
+    const onFailed = (err) => {
+        if (stopped || err.code !== "SPEECH_UNAVAILABLE") return;
+        stopped = true;
+        send(ws, { type: "error", ...publicSpeechError(err) });
+        ws.close(1011, "speech service unavailable");
+    };
+    const sessionPromise = createRotatingSession({ onTranscript, onFailed }).then((value) => {
         stages.sarvamMs = Date.now() - tStage;
         return value;
     });
@@ -251,6 +258,7 @@ export async function handleStreamConnection(ws, req) {
         return;
     }
     if (sessionResult.status === "rejected") {
+        console.error("[stream] Sarvam connect failed:", sessionResult.reason?.message);
         send(ws, { type: "error", message: "Translation service unavailable" });
         ws.close(1011, "Sarvam connect failed");
         return;

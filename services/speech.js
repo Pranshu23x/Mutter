@@ -1,6 +1,6 @@
 import { Router } from "express";
 import multer from "multer"; //middleware that handles file uploads
-import {translateSpeech} from "./sarvam.js";
+import {translateSpeech, publicSpeechError} from "./sarvam.js";
 import {authenticateDictation} from "../middleware/auth.js"
 import { checkWordLimit } from "../middleware/wordLimiter.js";
 import { getTodayUsage, updateTodayUsage } from "../db/wordUsage.js";
@@ -86,12 +86,17 @@ router.post('/speech-to-text-translate' , authenticateDictation, checkWordLimit,
             console.error("Speech route error after response sent:", err.message);
             return;
         }
+        if (err.code === "SPEECH_UNAVAILABLE") {
+            const { code, message } = publicSpeechError(err);
+            return res.status(503).json({ error: message, code });
+        }
         const msg = err.message || "";
         if (msg.includes("403") || msg.includes("Access denied")) {
             return res.status(502).json({ error: "Translation service unavailable in your region. Disable VPN or use an Indian network." });
         }
         if (msg.includes("quota") || msg.includes("rate") || msg.includes("429")) {
-            return res.status(429).json({ error: "Translation service is busy. Try again in a minute." });
+            // Not 429: the phone shows that as "Daily limit reached".
+            return res.status(503).json({ error: "Translation service is busy. Try again in a minute." });
         }
         res.status(500).json({error: msg || "Translation failed"});
     }
